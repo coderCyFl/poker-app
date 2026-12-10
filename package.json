@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/evaluate.test.ts src/lib/room.test.ts src/lib/firebaseRoom.test.ts"
+    "test": "tsx --test src/lib/evaluate.test.ts src/lib/room.test.ts src/lib/firebaseRoom.test.ts src/lib/firebaseRoom.join.test.ts"
   },
   "dependencies": {
     "next": "16.5.1",

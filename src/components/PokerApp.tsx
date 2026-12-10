@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chooseBotAction } from "@/lib/bots";
 import {
   BB,
@@ -13,18 +13,31 @@ import {
   potTotal,
   startHand,
   toCallAmount,
+  type HeroAction,
 } from "@/lib/game";
 import { Lang, t } from "@/lib/i18n";
 import {
   claimSeat,
+  dealtHoleCount,
   fetchRoom,
-  packRoom,
+  occupiedSeats,
   prepareOnlineState,
   viewFromRoom,
+  withPending,
   writeRoom,
+  type PendingAction,
+  type RoomDoc,
   type SeatClaim,
   type SyncStatus,
 } from "@/lib/firebaseRoom";
+import { loadRoomKeyPair, type DealerBundle } from "@/lib/roomSeal";
+import {
+  applyDealerBundle,
+  bundleFromState,
+  openDealerBundle,
+  openOwnHole,
+  packSealedRoom,
+} from "@/lib/roomSync";
 import { makeRoomCode, normalizeRoomCode, roomLink } from "@/lib/room";
 import { PlayingCard } from "./PlayingCard";
 
@@ -48,10 +61,18 @@ export function PokerApp() {
   const [mySeat, setMySeat] = useState(0);
   const [onlineCode, setOnlineCode] = useState("");
   const [syncStatus, setSyncStatus] = useState<SyncStatus | "idle">("idle");
-  const [roomRev, setRoomRev] = useState(0);
-  const [seatClaims, setSeatClaims] = useState<Record<string, SeatClaim>>({});
   const clientId = useSyncExternalStore(subscribeNoop, readClientId, () => "server");
+  const remoteDocRef = useRef<RoomDoc | null>(null);
+  const dealerBundleRef = useRef<DealerBundle | null>(null);
+  const roomRevRef = useRef(0);
+  const mySeatRef = useRef(0);
+  const clientIdRef = useRef(clientId);
   const urlRoom = useSyncExternalStore(subscribeNoop, readUrlRoom, () => "");
+
+  useEffect(() => {
+    clientIdRef.current = clientId;
+    mySeatRef.current = mySeat;
+  }, [clientId, mySeat]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -87,11 +108,29 @@ export function PokerApp() {
         return;
       }
       setSyncStatus("connected");
-      if ((fetched.doc.rev ?? 0) <= roomRev) return;
-      const seat = mySeat;
-      setSeatClaims(fetched.doc.seats ?? {});
-      setRoomRev(fetched.doc.rev ?? 0);
-      setGame(viewFromRoom(fetched.doc, seat));
+      let doc = fetched.doc;
+      const me = clientIdRef.current;
+      if (doc.dealerClientId === me) {
+        const advanced = await dealerAdvance(doc, me);
+        if (stop) return;
+        if (advanced) {
+          const status = await writeRoom(onlineCode, advanced.doc);
+          if (stop) return;
+          setSyncStatus(status);
+          if (status === "connected") doc = advanced.doc;
+        }
+      }
+      remoteDocRef.current = doc;
+      const seat = mySeatRef.current;
+      const own = await openOwnHole(doc, seat);
+      const bundle = await openDealerBundle(doc, me);
+      if (bundle) dealerBundleRef.current = bundle;
+      if (stop) return;
+      if ((doc.rev ?? 0) <= roomRevRef.current) return;
+      roomRevRef.current = doc.rev ?? 0;
+      let view = viewFromRoom(doc, seat, own, bundle?.hands ?? {});
+      view = applyDealerBundle(view, bundle);
+      setGame(view);
     };
     const id = window.setInterval(() => { void tick(); }, 1200);
     void tick();
@@ -99,7 +138,7 @@ export function PokerApp() {
       stop = true;
       window.clearInterval(id);
     };
-  }, [onlineCode, roomRev, mySeat]);
+  }, [onlineCode]);
 
   const hero = game?.players[mySeat];
   const heroTurn = !!game && game.toAct === mySeat;
@@ -125,28 +164,51 @@ export function PokerApp() {
     return <div className="stage"><div className="phone" /></div>;
   }
 
-  const act = (action: Parameters<typeof applyAction>[2]) => {
+  const act = (action: HeroAction) => {
+    if (onlineCode) {
+      void submitOnlineAction({ kind: "action", seat: mySeat, action });
+      return;
+    }
     setGame((prev) => {
       if (!prev) return prev;
-      const next = applyAction(prev, mySeat, action);
-      if (onlineCode) {
-        const rev = roomRev + 1;
-        void publish(onlineCode, next, seatClaims, rev).then((status) => {
-          setSyncStatus(status);
-          if (status === "connected") setRoomRev(rev);
-        });
-      }
-      return next;
+      return applyAction(prev, mySeat, action);
     });
   };
 
+  const submitOnlineAction = async (pending: PendingAction) => {
+    const doc = remoteDocRef.current;
+    if (!doc || !onlineCode) return;
+    const dealerId = doc.dealerClientId ?? clientId;
+    if (dealerId === clientId) {
+      const advanced = await dealerAdvance({ ...doc, pending }, clientId);
+      if (!advanced) return;
+      const status = await writeRoom(onlineCode, advanced.doc);
+      setSyncStatus(status);
+      if (status !== "connected") return;
+      remoteDocRef.current = advanced.doc;
+      roomRevRef.current = advanced.doc.rev;
+      dealerBundleRef.current = bundleFromState(advanced.state);
+      setGame(advanced.state);
+      return;
+    }
+    const rev = (doc.rev ?? 0) + 1;
+    const queued = withPending(doc, pending, rev);
+    const status = await writeRoom(onlineCode, queued);
+    setSyncStatus(status);
+    if (status === "connected") {
+      remoteDocRef.current = queued;
+      roomRevRef.current = rev;
+    }
+  };
 
   const createRoom = async () => {
+    const keys = await loadRoomKeyPair();
     const code = makeRoomCode();
-    const seats = { "0": { clientId } };
+    const seats = { "0": { clientId, publicKey: keys.publicKey } };
     let next = prepareOnlineState(game, new Set([0]));
     next = startHand(next);
-    const status = await writeRoom(code, packRoom(next, seats, 1));
+    const doc = await packSealedRoom(next, seats, 1, clientId, null);
+    const status = await writeRoom(code, doc);
     setRoomCode(code);
     setJoinDraft(code);
     setCopied(false);
@@ -154,9 +216,11 @@ export function PokerApp() {
     if (status === "connected") {
       setOnlineCode(code);
       setMySeat(0);
-      setSeatClaims(seats);
-      setRoomRev(1);
-      setGame(viewFromRoom(packRoom(next, seats, 1), 0));
+      mySeatRef.current = 0;
+      roomRevRef.current = 1;
+      remoteDocRef.current = doc;
+      dealerBundleRef.current = bundleFromState(next);
+      setGame(viewFromRoom(doc, 0, next.players[0]?.hole ?? [], bundleFromState(next).hands));
     }
   };
 
@@ -171,22 +235,25 @@ export function PokerApp() {
       setSyncStatus(fetched.status);
       return;
     }
-    const claimed = claimSeat(fetched.doc.seats ?? {}, clientId);
-    let state = viewFromRoom(fetched.doc, claimed.seat);
-    const occupied = new Set(Object.keys(claimed.seats).map((n) => Number(n)));
-    state = prepareOnlineState(state, occupied);
-    if (occupied.size >= 2 && (state.street === "showdown" || state.players.filter((p) => !p.sittingOut).length < 2)) {
-      state = startHand(state);
-    }
+    const keys = await loadRoomKeyPair();
+    const claimed = claimSeat(fetched.doc.seats ?? {}, clientId, keys.publicKey);
     const rev = (fetched.doc.rev ?? 0) + 1;
-    const status = await writeRoom(code, packRoom(state, claimed.seats, rev));
+    const joined: RoomDoc = {
+      ...fetched.doc,
+      rev,
+      seats: claimed.seats,
+      dealerClientId: fetched.doc.dealerClientId ?? Object.values(fetched.doc.seats)[0]?.clientId,
+    };
+    const status = await writeRoom(code, joined);
     setSyncStatus(status);
     if (status === "connected") {
       setOnlineCode(code);
       setMySeat(claimed.seat);
-      setSeatClaims(claimed.seats);
-      setRoomRev(rev);
-      setGame(viewFromRoom(packRoom(state, claimed.seats, rev), claimed.seat));
+      mySeatRef.current = claimed.seat;
+      roomRevRef.current = rev;
+      remoteDocRef.current = joined;
+      const own = await openOwnHole(joined, claimed.seat);
+      setGame(viewFromRoom(joined, claimed.seat, own));
     }
   };
 
@@ -402,15 +469,11 @@ export function PokerApp() {
       return (
         <div className="actions one">
           <button className="act act-call" type="button" onClick={() => {
-            const next = startHand(game);
-            setGame(next);
             if (onlineCode) {
-              const rev = roomRev + 1;
-              void publish(onlineCode, next, seatClaims, rev).then((status) => {
-                setSyncStatus(status);
-                if (status === "connected") setRoomRev(rev);
-              });
+              void submitOnlineAction({ kind: "nextHand", seat: mySeat });
+              return;
             }
+            setGame(startHand(game));
           }}>
             {t(lang, "nextHand")}
           </button>
@@ -480,13 +543,45 @@ function readClientId(): string {
   return created;
 }
 
+
+function seatOfClient(seats: Record<string, SeatClaim>, clientId: string): number {
+  for (const [seat, claim] of Object.entries(seats)) {
+    if (claim.clientId === clientId) return Number(seat);
+  }
+  return 0;
+}
+
+async function dealerAdvance(doc: RoomDoc, clientId: string): Promise<{ doc: RoomDoc; state: GameState } | null> {
+  if ((doc.dealerClientId ?? clientId) !== clientId) return null;
+  const bundle = await openDealerBundle(doc, clientId);
+  const dealerSeat = seatOfClient(doc.seats, clientId);
+  let state = viewFromRoom(doc, dealerSeat, [], bundle?.hands ?? {});
+  state = applyDealerBundle(state, bundle);
+  const occupied = occupiedSeats(doc.seats);
+  state = prepareOnlineState(state, occupied);
+
+  let changed = false;
+  if (doc.pending) {
+    if (doc.pending.kind === "nextHand") {
+      state = startHand(state);
+    } else {
+      state = applyAction(state, doc.pending.seat, doc.pending.action);
+    }
+    changed = true;
+  } else if (occupied.size >= 2 && state.street === "showdown" && dealtHoleCount(doc) === 0) {
+    state = startHand(state);
+    changed = true;
+  }
+  if (!changed) return null;
+  const rev = (doc.rev ?? 0) + 1;
+  const packed = await packSealedRoom(state, doc.seats, rev, doc.dealerClientId ?? clientId, null);
+  return { doc: packed, state };
+}
+
 function visualSeat(seat: number, mySeat: number): number {
   return (seat - mySeat + 6) % 6;
 }
 
-async function publish(code: string, state: GameState, seats: Record<string, SeatClaim>, rev: number): Promise<SyncStatus> {
-  return writeRoom(code, packRoom(state, seats, rev));
-}
 
 function subscribeNoop() {
   return () => {};
