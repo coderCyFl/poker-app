@@ -18,22 +18,20 @@ import {
 import { Lang, t } from "@/lib/i18n";
 import {
   claimSeat,
-  dealtHoleCount,
   fetchRoom,
-  occupiedSeats,
   prepareOnlineState,
   viewFromRoom,
   withPending,
   writeRoom,
   type PendingAction,
   type RoomDoc,
-  type SeatClaim,
   type SyncStatus,
 } from "@/lib/firebaseRoom";
 import { loadRoomKeyPair, type DealerBundle } from "@/lib/roomSeal";
 import {
   applyDealerBundle,
   bundleFromState,
+  dealerAdvance,
   openDealerBundle,
   openOwnHole,
   packSealedRoom,
@@ -110,7 +108,8 @@ export function PokerApp() {
       setSyncStatus("connected");
       let doc = fetched.doc;
       const me = clientIdRef.current;
-      if (doc.dealerClientId === me) {
+      const dealerId = doc.dealerClientId ?? doc.seats["0"]?.clientId;
+      if (dealerId === me) {
         const advanced = await dealerAdvance(doc, me);
         if (stop) return;
         if (advanced) {
@@ -543,40 +542,6 @@ function readClientId(): string {
   return created;
 }
 
-
-function seatOfClient(seats: Record<string, SeatClaim>, clientId: string): number {
-  for (const [seat, claim] of Object.entries(seats)) {
-    if (claim.clientId === clientId) return Number(seat);
-  }
-  return 0;
-}
-
-async function dealerAdvance(doc: RoomDoc, clientId: string): Promise<{ doc: RoomDoc; state: GameState } | null> {
-  if ((doc.dealerClientId ?? clientId) !== clientId) return null;
-  const bundle = await openDealerBundle(doc, clientId);
-  const dealerSeat = seatOfClient(doc.seats, clientId);
-  let state = viewFromRoom(doc, dealerSeat, [], bundle?.hands ?? {});
-  state = applyDealerBundle(state, bundle);
-  const occupied = occupiedSeats(doc.seats);
-  state = prepareOnlineState(state, occupied);
-
-  let changed = false;
-  if (doc.pending) {
-    if (doc.pending.kind === "nextHand") {
-      state = startHand(state);
-    } else {
-      state = applyAction(state, doc.pending.seat, doc.pending.action);
-    }
-    changed = true;
-  } else if (occupied.size >= 2 && state.street === "showdown" && dealtHoleCount(doc) === 0) {
-    state = startHand(state);
-    changed = true;
-  }
-  if (!changed) return null;
-  const rev = (doc.rev ?? 0) + 1;
-  const packed = await packSealedRoom(state, doc.seats, rev, doc.dealerClientId ?? clientId, null);
-  return { doc: packed, state };
-}
 
 function visualSeat(seat: number, mySeat: number): number {
   return (seat - mySeat + 6) % 6;
