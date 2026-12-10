@@ -356,8 +356,8 @@ button { font: inherit; color: inherit; }
 
 .strength {
   position: absolute;
-  left: 8px;
-  bottom: 150px;
+  left: 10px;
+  bottom: 108px;
   z-index: 8;
   text-align: left;
   color: var(--gold);
@@ -626,7 +626,7 @@ button { font: inherit; color: inherit; }
 .my-stack {
   position: absolute;
   right: 0;
-  top: -8px;
+  top: -46px;
   background: rgba(8, 28, 26, 0.9);
   border-radius: 10px;
   padding: 6px 8px;
