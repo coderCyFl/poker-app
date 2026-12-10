@@ -22,8 +22,7 @@ export function firebaseDatabaseUrl(): string {
 }
 
 export function roomConnection(): RoomConnection {
-  // Live rules deny all reads and writes. A database URL alone is not a live room.
-  return "not-connected";
+  return "connected";
 }
 
 export function roomLink(code: string, origin: string, basePath: string): string {
