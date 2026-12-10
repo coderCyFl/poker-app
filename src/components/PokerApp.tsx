@@ -40,9 +40,12 @@ import { makeRoomCode, normalizeRoomCode, roomLink } from "@/lib/room";
 import { PlayingCard } from "./PlayingCard";
 
 
-function seatName(state: GameState, id: number, lang: Lang): string {
+function seatName(state: GameState, id: number, lang: Lang, mySeat: number): string {
+  if (id === mySeat) return t(lang, "you");
   const p = state.players[id];
-  return lang === "zh" ? p.nameZh : p.nameEn;
+  const name = lang === "zh" ? p.nameZh : p.nameEn;
+  if (name === "You" || name === "你") return lang === "zh" ? "玩家" : "Player";
+  return name;
 }
 
 export function PokerApp() {
@@ -337,11 +340,11 @@ export function PokerApp() {
                       })}
                     </div>
                   ) : null}
-                  <span>{seatName(game, p.id, lang).slice(0, 1)}</span>
+                  <span>{seatName(game, p.id, lang, mySeat).slice(0, 1)}</span>
                 </div>
                 <div className="nameplate">
                   {p.sittingOut ? <div className="sitout">{t(lang, "sittingOut")}</div> : null}
-                  <div className="pname">{seatName(game, p.id, lang)}</div>
+                  <div className="pname">{seatName(game, p.id, lang, mySeat)}</div>
                   <div className="pstack">{formatChips(p.stack)}</div>
                   {game.dealer === p.id ? <div className="badge badge-d">D</div> : null}
                   {p.drew !== null && p.drew > 0 ? <div className="badge" style={{ right: -8, bottom: -6, background: "#1d4ed8", color: "white" }}>{p.drew}</div> : null}
@@ -404,7 +407,7 @@ export function PokerApp() {
         </div>
 
         <div className="hero-plate">
-          <div className="pname">{seatName(game, mySeat, lang)}</div>
+          <div className="pname">{seatName(game, mySeat, lang, mySeat)}</div>
           <div className="pstack">{formatChips(hero.stack)}</div>
           <div className="bar" />
           {game.dealer === mySeat ? <div className="badge badge-d">D</div> : null}
