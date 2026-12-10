@@ -654,3 +654,89 @@ button { font: inherit; color: inherit; }
   color: rgba(214, 232, 228, 0.55);
   z-index: 3;
 }
+
+.top-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.room-entry {
+  width: auto;
+  padding: 0 10px;
+  font-size: 13px;
+  color: #e7f6f2;
+}
+.room-panel {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: #06211e;
+  padding: 18px 18px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sync-flag {
+  margin: 8px 0 0;
+  color: #f0d48a;
+  font-size: 18px;
+  font-weight: 650;
+}
+.sync-detail {
+  margin: 0;
+  color: rgba(214, 232, 228, 0.72);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.room-primary {
+  border: 0;
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: #1aa89a;
+  color: #04211e;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.room-primary.ghost {
+  background: transparent;
+  color: #e7f6f2;
+  border: 1px solid rgba(120, 190, 180, 0.45);
+}
+.room-code {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(8, 40, 36, 0.9);
+  border: 1px solid rgba(120, 190, 180, 0.28);
+}
+.room-code b {
+  letter-spacing: 0.14em;
+  font-size: 22px;
+  flex: 1;
+}
+.room-code button {
+  border: 1px solid rgba(224, 184, 76, 0.7);
+  background: transparent;
+  color: #f3e2ad;
+  border-radius: 999px;
+  padding: 6px 10px;
+}
+.room-join {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: rgba(214, 232, 228, 0.8);
+  font-size: 13px;
+}
+.room-join input {
+  border-radius: 12px;
+  border: 1px solid rgba(120, 190, 180, 0.4);
+  background: #041614;
+  color: white;
+  font-size: 20px;
+  letter-spacing: 0.16em;
+  padding: 10px 12px;
+}

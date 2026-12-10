@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { chooseBotAction } from "@/lib/bots";
 import {
   BB,
@@ -15,6 +15,7 @@ import {
   toCallAmount,
 } from "@/lib/game";
 import { Lang, t } from "@/lib/i18n";
+import { makeRoomCode, normalizeRoomCode, roomConnection, roomLink } from "@/lib/room";
 import { PlayingCard } from "./PlayingCard";
 
 const HERO = 0;
@@ -30,7 +31,12 @@ export function PokerApp() {
   const [selected, setSelected] = useState<number[]>([]);
   const [raiseOpen, setRaiseOpen] = useState(false);
   const [tourney, setTourney] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
+  const [roomCode, setRoomCode] = useState("");
+  const [joinDraft, setJoinDraft] = useState("");
+  const [copied, setCopied] = useState(false);
   const [levelLeft, setLevelLeft] = useState(76);
+  const urlRoom = useSyncExternalStore(subscribeNoop, readUrlRoom, () => "");
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -99,7 +105,10 @@ export function PokerApp() {
       <div className="phone">
         <div className="topbar">
           <button className="icon-btn" type="button" aria-label="back">←</button>
-          <button className="icon-btn" type="button" aria-label={t(lang, "tournament")} onClick={() => setTourney(true)}>⋯</button>
+          <div className="top-actions">
+            <button className="icon-btn room-entry" type="button" onClick={() => setRoomOpen(true)}>{t(lang, "room")}</button>
+            <button className="icon-btn" type="button" aria-label={t(lang, "tournament")} onClick={() => setTourney(true)}>⋯</button>
+          </div>
         </div>
         <button className="lang-btn" type="button" onClick={() => setLang(lang === "en" ? "zh" : "en")}>
           {t(lang, "lang")}
@@ -253,6 +262,40 @@ export function PokerApp() {
         ) : null}
 
         {tourney ? <Tournament lang={lang} levelLeft={levelLeft} heroStack={hero.stack} onClose={() => setTourney(false)} /> : null}
+        {roomOpen ? (
+          <RoomPanel
+            lang={lang}
+            code={roomCode || normalizeRoomCode(urlRoom)}
+            joinDraft={joinDraft}
+            copied={copied}
+            onJoinDraft={setJoinDraft}
+            onCreate={() => {
+              const code = makeRoomCode();
+              setRoomCode(code);
+              setJoinDraft(code);
+              setCopied(false);
+            }}
+            onJoin={() => {
+              const code = normalizeRoomCode(joinDraft);
+              if (code.length === 6) {
+                setRoomCode(code);
+                setCopied(false);
+              }
+            }}
+            onCopy={async () => {
+              const code = roomCode || normalizeRoomCode(urlRoom);
+              if (!code) return;
+              const link = roomLink(code, window.location.origin, window.location.pathname.replace(/\/$/, ""));
+              try {
+                await navigator.clipboard.writeText(link);
+                setCopied(true);
+              } catch {
+                setCopied(false);
+              }
+            }}
+            onClose={() => setRoomOpen(false)}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -319,6 +362,68 @@ export function PokerApp() {
       </div>
     );
   }
+}
+
+function subscribeNoop() {
+  return () => {};
+}
+
+function readUrlRoom(): string {
+  return normalizeRoomCode(new URLSearchParams(window.location.search).get("room") ?? "");
+}
+
+function RoomPanel({
+  lang,
+  code,
+  joinDraft,
+  copied,
+  onJoinDraft,
+  onCreate,
+  onJoin,
+  onCopy,
+  onClose,
+}: {
+  lang: Lang;
+  code: string;
+  joinDraft: string;
+  copied: boolean;
+  onJoinDraft: (value: string) => void;
+  onCreate: () => void;
+  onJoin: () => void;
+  onCopy: () => void;
+  onClose: () => void;
+}) {
+  const connected = roomConnection() === "connected";
+  return (
+    <div className="room-panel" role="dialog" aria-label={t(lang, "room")}>
+      <div className="tourney-head">
+        <div className="tourney-kicker">{t(lang, "room")}</div>
+        <button className="close-x" type="button" onClick={onClose} aria-label={t(lang, "close")}>×</button>
+      </div>
+      <p className="sync-flag">{connected ? t(lang, "room") : t(lang, "syncOff")}</p>
+      {!connected ? <p className="sync-detail">{t(lang, "syncOffDetail")}</p> : null}
+      <button className="room-primary" type="button" onClick={onCreate}>{t(lang, "createRoom")}</button>
+      {code ? (
+        <div className="room-code">
+          <span>{t(lang, "roomCode")}</span>
+          <b>{code}</b>
+          <button type="button" onClick={onCopy}>{copied ? t(lang, "copied") : t(lang, "copyLink")}</button>
+        </div>
+      ) : null}
+      <label className="room-join">
+        <span>{t(lang, "joinRoom")}</span>
+        <input
+          value={joinDraft}
+          onChange={(e) => onJoinDraft(normalizeRoomCode(e.target.value))}
+          maxLength={6}
+          autoCapitalize="characters"
+          spellCheck={false}
+        />
+      </label>
+      <button className="room-primary ghost" type="button" onClick={onJoin}>{t(lang, "joinRoom")}</button>
+      <p className="sync-detail">{t(lang, "localTable")}</p>
+    </div>
+  );
 }
 
 function Tournament({
