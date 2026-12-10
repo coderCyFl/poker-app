@@ -1,16 +1,14 @@
 import type { Card } from "./cards";
-import type { GameState, HeroAction } from "./game";
+import type { GameState, Player } from "./game";
 import { firebaseDatabaseUrl, normalizeRoomCode } from "./room";
 
-export type SyncStatus =
-  | "missing-config"
-  | "rules-deny"
-  | "auth-unavailable"
-  | "ready"
-  | "error";
+export type SyncStatus = "connected" | "not-connected" | "missing-room" | "error";
+
+export type SeatClaim = {
+  clientId: string;
+};
 
 export type RoomPublic = {
-  version: number;
   street: GameState["street"];
   dealer: number;
   pot: number;
@@ -24,45 +22,24 @@ export type RoomPublic = {
   winnerTextZh: string;
   sbSeat: number | null;
   bbSeat: number | null;
-  players: Array<{
-    id: number;
-    nameEn: string;
-    nameZh: string;
-    stack: number;
-    bet: number;
-    committed: number;
-    folded: boolean;
-    sittingOut: boolean;
-    allIn: boolean;
-    acted: boolean;
-    drew: number | null;
-    lastAction: GameState["players"][number]["lastAction"];
-    holeCount: number;
-  }>;
+  players: Array<Omit<Player, "hole" | "isHero"> & { holeCount: number }>;
 };
 
-export type RoomSnapshot = {
-  hostUid?: string;
-  members?: Record<string, { seat: number; name: string }>;
-  public?: RoomPublic;
-  hands?: Record<string, Card[]>;
+export type RoomDoc = {
+  rev: number;
+  seats: Record<string, SeatClaim>;
+  public: RoomPublic;
+  hands: Record<string, Card[]>;
+  deck: Card[];
 };
 
-function apiKey(): string {
-  return process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "";
-}
-
-function databaseUrl(): string {
-  return firebaseDatabaseUrl();
-}
-
-export function firebaseConfigured(): boolean {
-  return Boolean(apiKey() && databaseUrl());
+export function roomUrl(code: string): string {
+  const normalized = normalizeRoomCode(code);
+  return `${firebaseDatabaseUrl()}/rooms/${normalized}.json`;
 }
 
 export function toPublicState(state: GameState): RoomPublic {
   return {
-    version: state.handNo,
     street: state.street,
     dealer: state.dealer,
     pot: state.pot,
@@ -94,63 +71,112 @@ export function toPublicState(state: GameState): RoomPublic {
   };
 }
 
-async function anonymousToken(): Promise<{ uid: string; idToken: string } | { error: SyncStatus }> {
-  if (!apiKey()) return { error: "missing-config" };
-  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${apiKey()}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ returnSecureToken: true }),
+export function packRoom(state: GameState, seats: Record<string, SeatClaim>, rev: number): RoomDoc {
+  const hands: Record<string, Card[]> = {};
+  for (const p of state.players) hands[String(p.id)] = p.hole.slice();
+  return {
+    rev,
+    seats,
+    public: toPublicState(state),
+    hands,
+    deck: state.deck.slice(),
+  };
+}
+
+export function viewFromRoom(doc: RoomDoc, mySeat: number): GameState {
+  const players: Player[] = doc.public.players.map((p) => {
+    const stored = doc.hands?.[String(p.id)] ?? [];
+    const mine = p.id === mySeat;
+    const hole = stored.slice();
+    return {
+      id: p.id,
+      nameEn: p.nameEn,
+      nameZh: p.nameZh,
+      stack: p.stack,
+      hole,
+      bet: p.bet,
+      committed: p.committed,
+      folded: p.folded,
+      sittingOut: p.sittingOut,
+      allIn: p.allIn,
+      acted: p.acted,
+      drew: p.drew,
+      lastAction: p.lastAction,
+      isHero: mine,
+    };
   });
-  const body = (await res.json()) as { idToken?: string; localId?: string; error?: { message?: string } };
-  if (!res.ok || !body.idToken || !body.localId) {
-    const message = body.error?.message ?? "";
-    if (message.includes("ADMIN_ONLY") || message.includes("OPERATION_NOT_ALLOWED")) {
-      return { error: "auth-unavailable" };
-    }
-    return { error: "error" };
+  return {
+    players,
+    dealer: doc.public.dealer,
+    deck: (doc.deck ?? []).slice(),
+    pot: doc.public.pot,
+    street: doc.public.street,
+    toAct: doc.public.toAct,
+    currentBet: doc.public.currentBet,
+    minRaise: doc.public.minRaise,
+    drawsLeft: doc.public.drawsLeft,
+    handNo: doc.public.handNo,
+    winners: doc.public.winners.slice(),
+    winnerTextEn: doc.public.winnerTextEn,
+    winnerTextZh: doc.public.winnerTextZh,
+    previousHero: [],
+    sbSeat: doc.public.sbSeat,
+    bbSeat: doc.public.bbSeat,
+  };
+}
+
+export function claimSeat(seats: Record<string, SeatClaim>, clientId: string, seatCount = 6): { seats: Record<string, SeatClaim>; seat: number } {
+  for (const [seat, claim] of Object.entries(seats)) {
+    if (claim.clientId === clientId) return { seats, seat: Number(seat) };
   }
-  return { uid: body.localId, idToken: body.idToken };
+  for (let seat = 0; seat < seatCount; seat++) {
+    if (!seats[String(seat)]) {
+      return { seats: { ...seats, [String(seat)]: { clientId } }, seat };
+    }
+  }
+  return { seats, seat: 0 };
 }
 
-async function rtdb(path: string, idToken: string, init?: RequestInit): Promise<Response> {
-  const url = `${databaseUrl()}/${path}.json?auth=${encodeURIComponent(idToken)}`;
-  return fetch(url, init);
+async function readJson(url: string): Promise<{ ok: boolean; status: number; data: unknown }> {
+  const res = await fetch(url);
+  if (!res.ok) return { ok: false, status: res.status, data: null };
+  return { ok: true, status: res.status, data: await res.json() };
 }
 
-export async function probeRoomSync(): Promise<SyncStatus> {
-  if (!databaseUrl()) return "missing-config";
-  const res = await fetch(`${databaseUrl()}/rooms.json`);
-  if (res.status === 401 || res.status === 403) return "rules-deny";
-  if (!res.ok) return "error";
-  return "ready";
-}
-
-export async function createRemoteRoom(code: string, state: GameState): Promise<{ status: SyncStatus; uid?: string }> {
+export async function fetchRoom(code: string): Promise<{ status: SyncStatus; doc: RoomDoc | null }> {
   const normalized = normalizeRoomCode(code);
-  if (!firebaseConfigured()) return { status: "missing-config" };
-  const auth = await anonymousToken();
-  if ("error" in auth) return { status: auth.error };
-  const host = await rtdb(`rooms/${normalized}/hostUid`, auth.idToken, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(auth.uid),
-  });
-  if (host.status === 401 || host.status === 403) return { status: "rules-deny" };
-  if (!host.ok) return { status: "error" };
-  const member = await rtdb(`rooms/${normalized}/members/${auth.uid}`, auth.idToken, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ seat: 0, name: "You" }),
-  });
-  if (member.status === 401 || member.status === 403) return { status: "rules-deny", uid: auth.uid };
-  const pub = await rtdb(`rooms/${normalized}/public`, auth.idToken, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(toPublicState(state)),
-  });
-  if (pub.status === 401 || pub.status === 403) return { status: "rules-deny", uid: auth.uid };
-  if (!pub.ok) return { status: "error", uid: auth.uid };
-  return { status: "ready", uid: auth.uid };
+  if (normalized.length < 4) return { status: "error", doc: null };
+  try {
+    const result = await readJson(roomUrl(normalized));
+    if (result.status === 401 || result.status === 403) return { status: "not-connected", doc: null };
+    if (!result.ok) return { status: "error", doc: null };
+    if (result.data == null) return { status: "missing-room", doc: null };
+    return { status: "connected", doc: result.data as RoomDoc };
+  } catch {
+    return { status: "not-connected", doc: null };
+  }
 }
 
-export type { HeroAction };
+export async function writeRoom(code: string, doc: RoomDoc): Promise<SyncStatus> {
+  try {
+    const res = await fetch(roomUrl(code), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(doc),
+    });
+    if (res.status === 401 || res.status === 403) return "not-connected";
+    if (!res.ok) return "error";
+    return "connected";
+  } catch {
+    return "not-connected";
+  }
+}
+
+export function prepareOnlineState(state: GameState, occupied: Set<number>): GameState {
+  const players = state.players.map((p) => ({
+    ...p,
+    sittingOut: !occupied.has(p.id),
+    hole: p.hole.slice(),
+  }));
+  return { ...state, players, deck: state.deck.slice() };
+}

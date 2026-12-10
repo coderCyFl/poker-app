@@ -15,10 +15,19 @@ import {
   toCallAmount,
 } from "@/lib/game";
 import { Lang, t } from "@/lib/i18n";
-import { makeRoomCode, normalizeRoomCode, roomConnection, roomLink } from "@/lib/room";
+import {
+  claimSeat,
+  fetchRoom,
+  packRoom,
+  prepareOnlineState,
+  viewFromRoom,
+  writeRoom,
+  type SeatClaim,
+  type SyncStatus,
+} from "@/lib/firebaseRoom";
+import { makeRoomCode, normalizeRoomCode, roomLink } from "@/lib/room";
 import { PlayingCard } from "./PlayingCard";
 
-const HERO = 0;
 
 function seatName(state: GameState, id: number, lang: Lang): string {
   const p = state.players[id];
@@ -36,6 +45,12 @@ export function PokerApp() {
   const [joinDraft, setJoinDraft] = useState("");
   const [copied, setCopied] = useState(false);
   const [levelLeft, setLevelLeft] = useState(76);
+  const [mySeat, setMySeat] = useState(0);
+  const [onlineCode, setOnlineCode] = useState("");
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | "idle">("idle");
+  const [roomRev, setRoomRev] = useState(0);
+  const [seatClaims, setSeatClaims] = useState<Record<string, SeatClaim>>({});
+  const clientId = useSyncExternalStore(subscribeNoop, readClientId, () => "server");
   const urlRoom = useSyncExternalStore(subscribeNoop, readUrlRoom, () => "");
 
   useEffect(() => {
@@ -48,7 +63,7 @@ export function PokerApp() {
   useEffect(() => {
     if (!game || game.toAct === null) return;
     const actor = game.players[game.toAct];
-    if (actor.isHero || actor.sittingOut) return;
+    if (onlineCode || actor.isHero || actor.sittingOut) return;
     const timer = window.setTimeout(() => {
       setGame((prev) => {
         if (!prev || prev.toAct === null) return prev;
@@ -58,15 +73,41 @@ export function PokerApp() {
       });
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [game]);
+  }, [game, onlineCode]);
 
-  const hero = game?.players[HERO];
-  const heroTurn = !!game && game.toAct === HERO;
+
+  useEffect(() => {
+    if (!onlineCode) return;
+    let stop = false;
+    const tick = async () => {
+      const fetched = await fetchRoom(onlineCode);
+      if (stop) return;
+      if (fetched.status !== "connected" || !fetched.doc) {
+        setSyncStatus(fetched.status);
+        return;
+      }
+      setSyncStatus("connected");
+      if ((fetched.doc.rev ?? 0) <= roomRev) return;
+      const seat = mySeat;
+      setSeatClaims(fetched.doc.seats ?? {});
+      setRoomRev(fetched.doc.rev ?? 0);
+      setGame(viewFromRoom(fetched.doc, seat));
+    };
+    const id = window.setInterval(() => { void tick(); }, 1200);
+    void tick();
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
+  }, [onlineCode, roomRev, mySeat]);
+
+  const hero = game?.players[mySeat];
+  const heroTurn = !!game && game.toAct === mySeat;
   const betting = game?.street === "predraw" || game?.street === "postdraw";
   const drawing = game?.street === "draw";
   const showdown = game?.street === "showdown";
 
-  const callAmt = game ? toCallAmount(game, HERO) : 0;
+  const callAmt = game ? toCallAmount(game, mySeat) : 0;
 
   const raiseOptions = useMemo(() => {
     if (!game || !hero) return [];
@@ -85,7 +126,68 @@ export function PokerApp() {
   }
 
   const act = (action: Parameters<typeof applyAction>[2]) => {
-    setGame((prev) => (prev ? applyAction(prev, HERO, action) : prev));
+    setGame((prev) => {
+      if (!prev) return prev;
+      const next = applyAction(prev, mySeat, action);
+      if (onlineCode) {
+        const rev = roomRev + 1;
+        void publish(onlineCode, next, seatClaims, rev).then((status) => {
+          setSyncStatus(status);
+          if (status === "connected") setRoomRev(rev);
+        });
+      }
+      return next;
+    });
+  };
+
+
+  const createRoom = async () => {
+    const code = makeRoomCode();
+    const seats = { "0": { clientId } };
+    let next = prepareOnlineState(game, new Set([0]));
+    next = startHand(next);
+    const status = await writeRoom(code, packRoom(next, seats, 1));
+    setRoomCode(code);
+    setJoinDraft(code);
+    setCopied(false);
+    setSyncStatus(status);
+    if (status === "connected") {
+      setOnlineCode(code);
+      setMySeat(0);
+      setSeatClaims(seats);
+      setRoomRev(1);
+      setGame(viewFromRoom(packRoom(next, seats, 1), 0));
+    }
+  };
+
+  const joinRoom = async (raw: string) => {
+    const code = normalizeRoomCode(raw);
+    if (code.length !== 6) return;
+    const fetched = await fetchRoom(code);
+    setRoomCode(code);
+    setJoinDraft(code);
+    setCopied(false);
+    if (fetched.status !== "connected" || !fetched.doc) {
+      setSyncStatus(fetched.status);
+      return;
+    }
+    const claimed = claimSeat(fetched.doc.seats ?? {}, clientId);
+    let state = viewFromRoom(fetched.doc, claimed.seat);
+    const occupied = new Set(Object.keys(claimed.seats).map((n) => Number(n)));
+    state = prepareOnlineState(state, occupied);
+    if (occupied.size >= 2 && (state.street === "showdown" || state.players.filter((p) => !p.sittingOut).length < 2)) {
+      state = startHand(state);
+    }
+    const rev = (fetched.doc.rev ?? 0) + 1;
+    const status = await writeRoom(code, packRoom(state, claimed.seats, rev));
+    setSyncStatus(status);
+    if (status === "connected") {
+      setOnlineCode(code);
+      setMySeat(claimed.seat);
+      setSeatClaims(claimed.seats);
+      setRoomRev(rev);
+      setGame(viewFromRoom(packRoom(state, claimed.seats, rev), claimed.seat));
+    }
   };
 
   const drawLabel =
@@ -139,9 +241,9 @@ export function PokerApp() {
           </div>
 
           {game.players.map((p) => {
-            if (p.isHero) return null;
+            if (p.id === mySeat) return null;
             return (
-              <div key={p.id} className={`seat seat-${p.id} ${game.toAct === p.id ? "seat-active" : ""}`}>
+              <div key={p.id} className={`seat seat-${visualSeat(p.id, mySeat)} ${game.toAct === p.id ? "seat-active" : ""}`}>
                 <div className="avatar">
                   {!p.sittingOut && p.hole.length > 0 && !p.folded ? (
                     <div className="backs">
@@ -184,7 +286,7 @@ export function PokerApp() {
 
           {game.players.map((p) =>
             p.bet > 0 ? (
-              <div key={`bet-${p.id}`} className={`bet-chip bet-${p.id}`}>
+              <div key={`bet-${p.id}`} className={`bet-chip bet-${visualSeat(p.id, mySeat)}`}>
                 <span className="chip-dot" />
                 {formatChips(p.bet)}
               </div>
@@ -236,10 +338,10 @@ export function PokerApp() {
         </div>
 
         <div className="hero-plate">
-          <div className="pname">{seatName(game, HERO, lang)}</div>
+          <div className="pname">{seatName(game, mySeat, lang)}</div>
           <div className="pstack">{formatChips(hero.stack)}</div>
           <div className="bar" />
-          {game.dealer === HERO ? <div className="badge badge-d">D</div> : null}
+          {game.dealer === mySeat ? <div className="badge badge-d">D</div> : null}
         </div>
 
         {renderActions()}
@@ -268,19 +370,13 @@ export function PokerApp() {
             code={roomCode || normalizeRoomCode(urlRoom)}
             joinDraft={joinDraft}
             copied={copied}
+            syncStatus={syncStatus}
             onJoinDraft={setJoinDraft}
             onCreate={() => {
-              const code = makeRoomCode();
-              setRoomCode(code);
-              setJoinDraft(code);
-              setCopied(false);
+              void createRoom();
             }}
             onJoin={() => {
-              const code = normalizeRoomCode(joinDraft);
-              if (code.length === 6) {
-                setRoomCode(code);
-                setCopied(false);
-              }
+              void joinRoom(joinDraft || urlRoom);
             }}
             onCopy={async () => {
               const code = roomCode || normalizeRoomCode(urlRoom);
@@ -305,7 +401,17 @@ export function PokerApp() {
     if (showdown) {
       return (
         <div className="actions one">
-          <button className="act act-call" type="button" onClick={() => setGame(startHand(game))}>
+          <button className="act act-call" type="button" onClick={() => {
+            const next = startHand(game);
+            setGame(next);
+            if (onlineCode) {
+              const rev = roomRev + 1;
+              void publish(onlineCode, next, seatClaims, rev).then((status) => {
+                setSyncStatus(status);
+                if (status === "connected") setRoomRev(rev);
+              });
+            }
+          }}>
             {t(lang, "nextHand")}
           </button>
         </div>
@@ -364,6 +470,24 @@ export function PokerApp() {
   }
 }
 
+
+function readClientId(): string {
+  const key = "poker-client-id";
+  const existing = window.localStorage.getItem(key);
+  if (existing) return existing;
+  const created = window.crypto.randomUUID();
+  window.localStorage.setItem(key, created);
+  return created;
+}
+
+function visualSeat(seat: number, mySeat: number): number {
+  return (seat - mySeat + 6) % 6;
+}
+
+async function publish(code: string, state: GameState, seats: Record<string, SeatClaim>, rev: number): Promise<SyncStatus> {
+  return writeRoom(code, packRoom(state, seats, rev));
+}
+
 function subscribeNoop() {
   return () => {};
 }
@@ -377,6 +501,7 @@ function RoomPanel({
   code,
   joinDraft,
   copied,
+  syncStatus,
   onJoinDraft,
   onCreate,
   onJoin,
@@ -387,21 +512,26 @@ function RoomPanel({
   code: string;
   joinDraft: string;
   copied: boolean;
+  syncStatus: SyncStatus | "idle";
   onJoinDraft: (value: string) => void;
   onCreate: () => void;
   onJoin: () => void;
   onCopy: () => void;
   onClose: () => void;
 }) {
-  const connected = roomConnection() === "connected";
+  const failed = syncStatus === "not-connected" || syncStatus === "error";
+  const missing = syncStatus === "missing-room";
+  const connected = syncStatus === "connected";
   return (
     <div className="room-panel" role="dialog" aria-label={t(lang, "room")}>
       <div className="tourney-head">
         <div className="tourney-kicker">{t(lang, "room")}</div>
         <button className="close-x" type="button" onClick={onClose} aria-label={t(lang, "close")}>×</button>
       </div>
-      <p className="sync-flag">{connected ? t(lang, "room") : t(lang, "syncOff")}</p>
-      {!connected ? <p className="sync-detail">{t(lang, "syncOffDetail")}</p> : null}
+      {connected ? <p className="sync-flag">{t(lang, "syncOn")}</p> : null}
+      {failed ? <p className="sync-flag">{t(lang, "syncOff")}</p> : null}
+      {failed ? <p className="sync-detail">{t(lang, "syncOffDetail")}</p> : null}
+      {missing ? <p className="sync-flag">{t(lang, "roomMissing")}</p> : null}
       <button className="room-primary" type="button" onClick={onCreate}>{t(lang, "createRoom")}</button>
       {code ? (
         <div className="room-code">
@@ -421,7 +551,7 @@ function RoomPanel({
         />
       </label>
       <button className="room-primary ghost" type="button" onClick={onJoin}>{t(lang, "joinRoom")}</button>
-      <p className="sync-detail">{t(lang, "localTable")}</p>
+      {syncStatus === "idle" ? <p className="sync-detail">{t(lang, "localTable")}</p> : null}
     </div>
   );
 }
