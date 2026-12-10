@@ -40,7 +40,7 @@ const STRINGS = {
     copyLink: "Copy link",
     copied: "Copied",
     syncOff: "Room sync not connected",
-    syncOffDetail: "Firebase Realtime Database is not set up, so this code stays on this device. Friends cannot join the same table yet.",
+    syncOffDetail: "Firebase Realtime Database rules still deny all reads and writes, so this code stays on this device. Friends cannot join the same table yet.",
     localTable: "Local table",
   },
   zh: {
@@ -82,7 +82,7 @@ const STRINGS = {
     copyLink: "複製連結",
     copied: "已複製",
     syncOff: "房間同步未接",
-    syncOffDetail: "Firebase Realtime Database 未設定，呢個房間碼只留喺呢部機。朋友暫時入唔到同一張枱。",
+    syncOffDetail: "Firebase Realtime Database 規則仍然禁止所有讀寫，呢個房間碼只留喺呢部機。朋友暫時入唔到同一張枱。",
     localTable: "本機枱",
   },
 } as const;

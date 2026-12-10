@@ -1,10 +1,11 @@
-# poker-app
+# Poker App
 
-Internal poker web app. 2-7 NL Single Draw, play chips only. No real money, no payments, no wallets.
+Internal poker web app for Cyrus.
 
-Portrait mobile table inspired by the layout of play.phenompoker.com, with a deep teal theme instead of purple. Built with Next.js static export and deployed by GitHub Actions to GitHub Pages.
-
-Local play only. The first slice does not include real-time friend connections, because GitHub Pages cannot run a Node server.
+- 2-7 NL Single Draw, play chips only, no real money.
+- Portrait table UI based on play.phenompoker.com, deep teal theme.
+- React / Next.js static export, deployed by GitHub Actions to GitHub Pages.
+- Friends join the same table through Firebase Realtime Database project `codercyfl-poker-7984c`. Room sync stays marked not connected while the database rules deny all reads and writes. Room rules are owned by Project Manager. Do not commit Firebase API keys.
 
 ## Scripts
 

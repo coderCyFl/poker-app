@@ -12,7 +12,7 @@ test("normalize keeps a short uppercase code", () => {
   assert.equal(normalizeRoomCode("ab-12xyZZ"), "AB12XY");
 });
 
-test("without a database url, room sync stays not connected", () => {
+test("room sync stays not connected while database rules deny access", () => {
   assert.equal(roomConnection(), "not-connected");
 });
 
