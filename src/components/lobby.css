@@ -1,0 +1,87 @@
+main.lobby {
+  --gold: #ceb37e;
+  --ivory: #f4efe4;
+  --brass: #ceb37e;
+  --hairline: #e0cfaa24;
+  --muted: #bbbbb2;
+  --radius: 9px;
+  color: var(--ivory);
+  background:
+    radial-gradient(ellipse 80% 58% at 50% 8%, #19221f, transparent), #101212;
+  padding-bottom: max(24px, env(safe-area-inset-bottom));
+}
+.lobby header {
+  height: 68px;
+  width: min(90%, 860px);
+  border-bottom: 1px solid var(--hairline);
+}
+.lobby .brand {
+  font:
+    25px Georgia,
+    serif;
+  letter-spacing: -0.8px;
+  gap: 5px;
+}
+.lobby .brand em {
+  color: var(--brass);
+}
+.lobby header button {
+  padding: 0 10px;
+  background: transparent;
+  border: none;
+  color: var(--ivory);
+}
+.lobby header .help {
+  color: var(--brass);
+  gap: 6px;
+}
+.lobby .help span {
+  color: var(--muted);
+}
+.lobby nav {
+  gap: 4px;
+}
+.lobby nav button:last-child {
+  min-width: 44px;
+  padding-right: 2px;
+}
+.lobby button {
+  border-radius: var(--radius);
+}
+.lobby button:enabled:hover {
+  background: #ffffff0d;
+}
+.lobby :focus-visible {
+  outline: 2px solid var(--ivory);
+}
+.lobby dialog {
+  background: #1a1e1d;
+  color: var(--ivory);
+  border-color: var(--hairline);
+  border-radius: 14px;
+}
+.lobby dialog p,
+.lobby dialog label {
+  color: #d5d4cb;
+}
+.lobby dialog input {
+  background: #101312;
+  border-radius: var(--radius);
+}
+.lobby dialog h2 button {
+  min-height: 44px;
+}
+
+main.lobby{background:linear-gradient(#083f39 0,#0c2827 150px,#0a1516 400px);--muted:#aec4bd}
+.lobby .brand{display:flex;align-items:center;gap:11px}
+.brand .ace{width:33px}
+.lobby dialog .primary{background:#cdb17b;color:#141912}
+.lobby dialog button:hover:enabled{background:#315149;color:white}
+.lobby dialog select{width:100%;min-height:46px;color:var(--ivory);background:#18332f;font:inherit;border:1px solid var(--line);border-radius:9px;padding:0 10px}
+@media(max-width:380px){.lobby .brand{font-size:18px;gap:6px}.brand .ace{width:27px}}
+@media (max-height:650px) {
+  .lobby header { height:52px; }
+  .lobby .brand { font-size:20px; }
+  .brand .ace { width:26px; }
+  main.lobby { padding-bottom:max(10px,env(safe-area-inset-bottom)); }
+}

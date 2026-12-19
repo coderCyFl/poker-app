@@ -1,6 +1,7 @@
 import { Card } from "./cards";
 import { evaluate27 } from "./evaluate";
-import { BB, GameState, HeroAction } from "./game";
+import {bestHigh} from "./variants";
+import {maxRaiseTo,minRaiseTo, BB, canRaise, GameState, HeroAction } from "./game";
 
 function isSmoothLow(cards: Card[]): boolean {
   const ev = evaluate27(cards);
@@ -83,11 +84,21 @@ export function chooseBotAction(state: GameState, seat: number): HeroAction {
   }
 
   const toCall = Math.max(0, state.currentBet - p.bet);
+  if(state.variant!=="draw"){
+    const key=bestHigh(state.variant,p.hole,state.board);
+    const strong=key.length?key[0]>=2:new Set(p.hole.map(c=>c.rank)).size<p.hole.length;
+    const target=Math.min(minRaiseTo(state),maxRaiseTo(state,seat));
+    if(strong && canRaise(state,seat) && state.currentBet<=BB && !p.acted){
+      return {type:state.currentBet?"raise":"bet",amount:target};
+    }
+    if(toCall>Math.max(3*BB, state.pot) && !strong)return {type:"fold"};
+    return {type:toCall?"call":"check"};
+  }
   const power = strength(p.hole);
   const pot = state.pot + state.players.reduce((s, x) => s + x.bet, 0);
 
   if (toCall === 0) {
-    if (power >= 0.8 && p.stack > 0) {
+    if (power >= 0.8 && canRaise(state,seat)) {
       const bet = Math.min(p.stack + p.bet, Math.max(BB, Math.round(pot * 0.6) || BB));
       return { type: "bet", amount: p.bet + Math.min(p.stack, Math.max(BB, bet - p.bet)) };
     }
@@ -98,7 +109,7 @@ export function chooseBotAction(state: GameState, seat: number): HeroAction {
   if (power < 0.3 && price > 0.25) return { type: "fold" };
   if (power < 0.18) return { type: "fold" };
 
-  if (power >= 0.85 && p.stack > toCall) {
+  if (power >= 0.85 && canRaise(state,seat)) {
     const raiseTo = Math.min(p.bet + p.stack, state.currentBet + Math.max(BB, Math.round(pot * 0.75)));
     const minTo = state.currentBet + state.minRaise;
     if (raiseTo >= minTo || raiseTo === p.bet + p.stack) {

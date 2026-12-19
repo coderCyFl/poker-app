@@ -1,705 +1,721 @@
 "use client";
-
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { chooseBotAction } from "@/lib/bots";
 import {
-  BB,
-  GameState,
   applyAction,
+  buyBack,
+  canRaise,
   createInitialState,
-  formatChips,
-  handLabel,
+  displayHand,
+  formatBB,
+  formatChips as chips,
+  maxRaiseTo,currentLabel,
   minRaiseTo,
   potTotal,
   startHand,
   toCallAmount,
+  type GameState,
   type HeroAction,
 } from "@/lib/game";
-import { Lang, t } from "@/lib/i18n";
-import {
-  claimSeat,
-  fetchRoom,
-  prepareOnlineState,
-  viewFromRoom,
-  withPending,
-  writeRoom,
-  type PendingAction,
-  type RoomDoc,
-  type SyncStatus,
-} from "@/lib/firebaseRoom";
-import { loadRoomKeyPair, type DealerBundle } from "@/lib/roomSeal";
-import {
-  applyDealerBundle,
-  bundleFromState,
-  dealerAdvance,
-  openDealerBundle,
-  openOwnHole,
-  packSealedRoom,
-} from "@/lib/roomSync";
-import { makeRoomCode, normalizeRoomCode, roomLink } from "@/lib/room";
-import { PlayingCard } from "./PlayingCard";
+import { gameName,strings, type Lang, type Words } from "@/lib/i18n";
+import { normalizeRoomCode, roomLink } from "@/lib/room";
+import { cardId } from "@/lib/cards";
+import { PlayingCard, Crest, Portrait } from "./PlayingCard";
+import { RoomChat } from "./RoomChat";
+import {variants,upcards,type Variant} from "@/lib/variants";
+import {Settings,Guide} from "./Settings";
+import type { ChatMessage } from "@/lib/roomChat";
+import { Lobby,AceOfSpades } from "./Lobby";
+import { useRoom } from "./useRoom";
 
-
-function seatName(state: GameState, id: number, lang: Lang, mySeat: number): string {
-  if (id === mySeat) return t(lang, "you");
-  const p = state.players[id];
-  const name = lang === "zh" ? p.nameZh : p.nameEn;
-  if (name === "You" || name === "你") return lang === "zh" ? "玩家" : "Player";
-  return name;
-}
-
-export function PokerApp() {
-  const [game, setGame] = useState<GameState>(() => createInitialState());
-  const [lang, setLang] = useState<Lang>("en");
-  const [selected, setSelected] = useState<number[]>([]);
-  const [raiseOpen, setRaiseOpen] = useState(false);
-  const [tourney, setTourney] = useState(false);
-  const [roomOpen, setRoomOpen] = useState(false);
-  const [roomCode, setRoomCode] = useState("");
-  const [joinDraft, setJoinDraft] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [levelLeft, setLevelLeft] = useState(76);
-  const [mySeat, setMySeat] = useState(0);
-  const [onlineCode, setOnlineCode] = useState("");
-  const [syncStatus, setSyncStatus] = useState<SyncStatus | "idle">("idle");
-  const clientId = useSyncExternalStore(subscribeNoop, readClientId, () => "server");
-  const remoteDocRef = useRef<RoomDoc | null>(null);
-  const dealerBundleRef = useRef<DealerBundle | null>(null);
-  const roomRevRef = useRef(0);
-  const mySeatRef = useRef(0);
-  const clientIdRef = useRef(clientId);
-  const urlRoom = useSyncExternalStore(subscribeNoop, readUrlRoom, () => "");
-
+type Panel = "settings"|"room"| "chat" | "rules" | "join" | "invite" | "exit" | "raise";
+function Modal({
+  title,
+  children,
+  close,
+  w,
+  pending,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+  w: Words;
+  pending?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    clientIdRef.current = clientId;
-    mySeatRef.current = mySeat;
-  }, [clientId, mySeat]);
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setLevelLeft((s) => (s <= 0 ? 8 * 60 : s - 1));
-    }, 1000);
-    return () => window.clearInterval(id);
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
   }, []);
-
-  useEffect(() => {
-    if (!game || game.toAct === null) return;
-    const actor = game.players[game.toAct];
-    if (onlineCode || actor.isHero || actor.sittingOut) return;
-    const timer = window.setTimeout(() => {
-      setGame((prev) => {
-        if (!prev || prev.toAct === null) return prev;
-        const seat = prev.toAct;
-        if (prev.players[seat].isHero) return prev;
-        return applyAction(prev, seat, chooseBotAction(prev, seat));
-      });
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [game, onlineCode]);
-
-
-  useEffect(() => {
-    if (!onlineCode) return;
-    let stop = false;
-    const tick = async () => {
-      const fetched = await fetchRoom(onlineCode);
-      if (stop) return;
-      if (fetched.status !== "connected" || !fetched.doc) {
-        setSyncStatus(fetched.status);
-        return;
-      }
-      setSyncStatus("connected");
-      let doc = fetched.doc;
-      const me = clientIdRef.current;
-      const dealerId = doc.dealerClientId ?? doc.seats["0"]?.clientId;
-      if (dealerId === me) {
-        const advanced = await dealerAdvance(doc, me);
-        if (stop) return;
-        if (advanced) {
-          const status = await writeRoom(onlineCode, advanced.doc);
-          if (stop) return;
-          setSyncStatus(status);
-          if (status === "connected") doc = advanced.doc;
-        }
-      }
-      remoteDocRef.current = doc;
-      const seat = mySeatRef.current;
-      const own = await openOwnHole(doc, seat);
-      const bundle = await openDealerBundle(doc, me);
-      if (bundle) dealerBundleRef.current = bundle;
-      if (stop) return;
-      if ((doc.rev ?? 0) <= roomRevRef.current) return;
-      roomRevRef.current = doc.rev ?? 0;
-      let view = viewFromRoom(doc, seat, own, bundle?.hands ?? {});
-      view = applyDealerBundle(view, bundle);
-      setGame(view);
-    };
-    const id = window.setInterval(() => { void tick(); }, 1200);
-    void tick();
-    return () => {
-      stop = true;
-      window.clearInterval(id);
-    };
-  }, [onlineCode]);
-
-  const hero = game?.players[mySeat];
-  const heroTurn = !!game && game.toAct === mySeat;
-  const betting = game?.street === "predraw" || game?.street === "postdraw";
-  const drawing = game?.street === "draw";
-  const showdown = game?.street === "showdown";
-
-  const callAmt = game ? toCallAmount(game, mySeat) : 0;
-
-  const raiseOptions = useMemo(() => {
-    if (!game || !hero) return [];
-    const minTo = minRaiseTo(game);
-    const maxTo = hero.bet + hero.stack;
-    const presets = [minTo, BB * 2, BB * 3, Math.round(potTotal(game) * 0.75)];
-    const uniq = [...new Set(presets.map((n) => Math.min(Math.max(n, minTo), maxTo)))]
-      .filter((n) => n > hero.bet)
-      .sort((a, b) => a - b);
-    if (maxTo > hero.bet && !uniq.includes(maxTo)) uniq.push(maxTo);
-    return uniq.slice(0, 4);
-  }, [game, hero]);
-
-  if (!game || !hero) {
-    return <div className="stage"><div className="phone" /></div>;
-  }
-
-  const act = (action: HeroAction) => {
-    if (onlineCode) {
-      void submitOnlineAction({ kind: "action", seat: mySeat, action });
-      return;
-    }
-    setGame((prev) => {
-      if (!prev) return prev;
-      return applyAction(prev, mySeat, action);
-    });
-  };
-
-  const submitOnlineAction = async (pending: PendingAction) => {
-    const doc = remoteDocRef.current;
-    if (!doc || !onlineCode) return;
-    const dealerId = doc.dealerClientId ?? clientId;
-    if (dealerId === clientId) {
-      const advanced = await dealerAdvance({ ...doc, pending }, clientId);
-      if (!advanced) return;
-      const status = await writeRoom(onlineCode, advanced.doc);
-      setSyncStatus(status);
-      if (status !== "connected") return;
-      remoteDocRef.current = advanced.doc;
-      roomRevRef.current = advanced.doc.rev;
-      dealerBundleRef.current = bundleFromState(advanced.state);
-      setGame(advanced.state);
-      return;
-    }
-    const rev = (doc.rev ?? 0) + 1;
-    const queued = withPending(doc, pending, rev);
-    const status = await writeRoom(onlineCode, queued);
-    setSyncStatus(status);
-    if (status === "connected") {
-      remoteDocRef.current = queued;
-      roomRevRef.current = rev;
-    }
-  };
-
-  const createRoom = async () => {
-    const keys = await loadRoomKeyPair();
-    const code = makeRoomCode();
-    const seats = { "0": { clientId, publicKey: keys.publicKey } };
-    let next = prepareOnlineState(game, new Set([0]));
-    next = startHand(next);
-    const doc = await packSealedRoom(next, seats, 1, clientId, null);
-    const status = await writeRoom(code, doc);
-    setRoomCode(code);
-    setJoinDraft(code);
-    setCopied(false);
-    setSyncStatus(status);
-    if (status === "connected") {
-      setOnlineCode(code);
-      setMySeat(0);
-      mySeatRef.current = 0;
-      roomRevRef.current = 1;
-      remoteDocRef.current = doc;
-      dealerBundleRef.current = bundleFromState(next);
-      setGame(viewFromRoom(doc, 0, next.players[0]?.hole ?? [], bundleFromState(next).hands));
-    }
-  };
-
-  const joinRoom = async (raw: string) => {
-    const code = normalizeRoomCode(raw);
-    if (code.length !== 6) return;
-    const fetched = await fetchRoom(code);
-    setRoomCode(code);
-    setJoinDraft(code);
-    setCopied(false);
-    if (fetched.status !== "connected" || !fetched.doc) {
-      setSyncStatus(fetched.status);
-      return;
-    }
-    const keys = await loadRoomKeyPair();
-    const claimed = claimSeat(fetched.doc.seats ?? {}, clientId, keys.publicKey);
-    const rev = (fetched.doc.rev ?? 0) + 1;
-    const joined: RoomDoc = {
-      ...fetched.doc,
-      rev,
-      seats: claimed.seats,
-      dealerClientId: fetched.doc.dealerClientId ?? Object.values(fetched.doc.seats)[0]?.clientId,
-    };
-    const status = await writeRoom(code, joined);
-    setSyncStatus(status);
-    if (status === "connected") {
-      setOnlineCode(code);
-      setMySeat(claimed.seat);
-      mySeatRef.current = claimed.seat;
-      roomRevRef.current = rev;
-      remoteDocRef.current = joined;
-      const own = await openOwnHole(joined, claimed.seat);
-      setGame(viewFromRoom(joined, claimed.seat, own));
-    }
-  };
-
-  const drawLabel =
-    game.street === "postdraw" || game.street === "showdown"
-      ? t(lang, "drawsLeft0")
-      : t(lang, "drawLeft");
-
-  const centerBanner =
-    showdown && game.winnerTextEn
-      ? lang === "zh"
-        ? game.winnerTextZh
-        : game.winnerTextEn
-      : drawLabel;
-
   return (
-    <div className="stage">
-      <div className="phone">
-        <div className="topbar">
-          <button className="icon-btn" type="button" aria-label="back">←</button>
-          <div className="top-actions">
-            <button className="icon-btn room-entry" type="button" onClick={() => setRoomOpen(true)}>{t(lang, "room")}</button>
-            <button className="icon-btn" type="button" aria-label={t(lang, "tournament")} onClick={() => setTourney(true)}>⋯</button>
-          </div>
-        </div>
-        <button className="lang-btn" type="button" onClick={() => setLang(lang === "en" ? "zh" : "en")}>
-          {t(lang, "lang")}
-        </button>
-
-        <div className="table-wrap">
-          <div className="oval" />
-          <div className="center-logo">POKER</div>
-
-          <div className="pot-stack">
-            <div className="pot-pill">
-              <span className="chip-dot" />
-              {formatChips(game.pot > 0 ? game.pot : potTotal(game))}
-            </div>
-            <div className="pot-total">
-              {t(lang, "total")} {formatChips(potTotal(game))}
-            </div>
-          </div>
-
-          <div className="draw-pill">{centerBanner}</div>
-
-          <div className="table-meta">
-            {t(lang, "tableName")} #{game.handNo}
-            <br />
-            Lvl 1 - 50 / 100 (25)
-            <br />
-            1 / 103
-          </div>
-
-          {game.players.map((p) => {
-            if (p.id === mySeat) return null;
-            return (
-              <div key={p.id} className={`seat seat-${visualSeat(p.id, mySeat)} ${game.toAct === p.id ? "seat-active" : ""}`}>
-                <div className="avatar">
-                  {!p.sittingOut && p.hole.length > 0 && !p.folded ? (
-                    <div className="backs">
-                      {p.hole.map((card, i) => {
-                        const reveal = showdown;
-                        const rot = (i - 2) * 8;
-                        const x = (i - 2) * 12;
-                        return (
-                          <span key={i} className="fan" style={{ left: `calc(50% + ${x}px)`, transform: `translateX(-50%) rotate(${rot}deg)` }}>
-                            <PlayingCard card={card} faceDown={!reveal} size="sm" />
-                          </span>
-                        );
-                      })}
-                    </div>
-                  ) : p.sittingOut ? (
-                    <div className="backs">
-                      {[0, 1, 2, 3, 4].map((i) => {
-                        const rot = (i - 2) * 8;
-                        const x = (i - 2) * 12;
-                        return (
-                          <span key={i} className="fan" style={{ left: `calc(50% + ${x}px)`, transform: `translateX(-50%) rotate(${rot}deg)` }}>
-                            <PlayingCard faceDown size="sm" />
-                          </span>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                  <span>{seatName(game, p.id, lang, mySeat).slice(0, 1)}</span>
-                </div>
-                <div className="nameplate">
-                  {p.sittingOut ? <div className="sitout">{t(lang, "sittingOut")}</div> : null}
-                  <div className="pname">{seatName(game, p.id, lang, mySeat)}</div>
-                  <div className="pstack">{formatChips(p.stack)}</div>
-                  {game.dealer === p.id ? <div className="badge badge-d">D</div> : null}
-                  {p.drew !== null && p.drew > 0 ? <div className="badge" style={{ right: -8, bottom: -6, background: "#1d4ed8", color: "white" }}>{p.drew}</div> : null}
-                </div>
-              </div>
-            );
-          })}
-
-          {game.players.map((p) =>
-            p.bet > 0 ? (
-              <div key={`bet-${p.id}`} className={`bet-chip bet-${visualSeat(p.id, mySeat)}`}>
-                <span className="chip-dot" />
-                {formatChips(p.bet)}
-              </div>
-            ) : null,
-          )}
-        </div>
-
-        <div className="strength">
-          <div className="clock">15</div>
-          <div>{hero.hole.length === 5 ? handLabel(hero.hole, lang === "zh") : ""}</div>
-        </div>
-        <div className="side-icon" aria-hidden />
-
-        <div className="hero-cards">
-          {hero.hole.map((card, i) => {
-            const rot = (i - 2) * 7;
-            const x = (i - 2) * 36;
-            const y = Math.abs(i - 2) * 6;
-            const canPick = drawing && heroTurn;
-            return (
-              <span
-                key={`${card.rank}${card.suit}-${i}`}
-                className="fan"
-                style={{
-                  transform: `translateX(calc(-50% + ${x}px)) translateY(${y}px) rotate(${rot}deg)`,
-                  zIndex: i + 1,
-                }}
-              >
-                <PlayingCard
-                  card={card}
-                  size="lg"
-                  selected={selected.includes(i)}
-                  dimmed={hero.folded}
-                  onClick={
-                    canPick
-                      ? () =>
-                          setSelected((prev) =>
-                            prev.includes(i) ? prev.filter((n) => n !== i) : [...prev, i],
-                          )
-                      : undefined
-                  }
-                />
-              </span>
-            );
-          })}
-          {hero.drew !== null && hero.drew > 0 ? (
-            <span className="badge" style={{ right: 18, bottom: 8, background: "#1d4ed8", color: "#fff" }}>{hero.drew}</span>
-          ) : null}
-        </div>
-
-        <div className="hero-plate">
-          <div className="pname">{seatName(game, mySeat, lang, mySeat)}</div>
-          <div className="pstack">{formatChips(hero.stack)}</div>
-          <div className="bar" />
-          {game.dealer === mySeat ? <div className="badge badge-d">D</div> : null}
-        </div>
-
-        {renderActions()}
-
-        {raiseOpen && heroTurn && betting ? (
-          <div className="raise-sheet">
-            {raiseOptions.map((amount) => (
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      aria-labelledby="dialog-title"
+      onClick={(e) => {
+        if (e.target === ref.current) close();
+      }}
+    >
+      <div>
+        <h2 id="dialog-title">
+          {title}
+          <button aria-label={w.close} disabled={pending} onClick={close}>
+            ×
+          </button>
+        </h2>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+function Bet({
+  game,
+  seat,
+  w,
+  place,
+}: {
+  game: GameState;
+  seat: number;
+  w: Words;
+  place: (a: HeroAction) => void;
+}) {
+  const max = maxRaiseTo(game,seat),
+    maxName=max===game.players[seat].bet+game.players[seat].stack?w.all:w.potMax,
+    min = Math.min(max, minRaiseTo(game));
+  const [amount, setAmount] = useState(String(min));
+  const value = Number(amount),
+    ok = Number.isInteger(value) && value >= min && value <= max;
+  const action = game.currentBet ? "raise" : "bet";
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ok) place({ type: action, amount: value });
+      }}
+    >
+      <label>
+        {w.amount} · {w.chips}
+        <input
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={max}
+          required
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </label>
+      {min < max && (
+        <>
+          <input
+            aria-label={w.amount}
+            type="range"
+            min={min}
+            max={max}
+            value={value}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+          <div className="presets">
+            {[
+              ...new Set([min, 2 * min, 3 * min, max].filter((n) => n <= max)),
+            ].map((n) => (
               <button
-                key={amount}
                 type="button"
-                onClick={() => {
-                  act({ type: callAmt === 0 ? "bet" : "raise", amount });
-                  setRaiseOpen(false);
-                }}
+                key={n}
+                onClick={() => setAmount(String(n))}
               >
-                {formatChips(amount)}
+                {n === min ? w.min : n === max ? maxName : chips(n)}
               </button>
             ))}
           </div>
-        ) : null}
-
-        {tourney ? <Tournament lang={lang} levelLeft={levelLeft} heroStack={hero.stack} onClose={() => setTourney(false)} /> : null}
-        {roomOpen ? (
-          <RoomPanel
-            lang={lang}
-            code={roomCode || normalizeRoomCode(urlRoom)}
-            joinDraft={joinDraft}
-            copied={copied}
-            syncStatus={syncStatus}
-            onJoinDraft={setJoinDraft}
-            onCreate={() => {
-              void createRoom();
-            }}
-            onJoin={() => {
-              void joinRoom(joinDraft || urlRoom);
-            }}
-            onCopy={async () => {
-              const code = roomCode || normalizeRoomCode(urlRoom);
-              if (!code) return;
-              const link = roomLink(code, window.location.origin, window.location.pathname.replace(/\/$/, ""));
-              try {
-                await navigator.clipboard.writeText(link);
-                setCopied(true);
-              } catch {
-                setCopied(false);
-              }
-            }}
-            onClose={() => setRoomOpen(false)}
-          />
-        ) : null}
-      </div>
-    </div>
+        </>
+      )}
+      <button className="primary" disabled={!ok}>
+        {value === max ? maxName : w[action]} {ok && chips(value)}
+      </button>
+    </form>
   );
-
-  function renderActions() {
-    if (!game) return null;
-    if (showdown) {
-      return (
-        <div className="actions one">
-          <button className="act act-call" type="button" onClick={() => {
-            if (onlineCode) {
-              void submitOnlineAction({ kind: "nextHand", seat: mySeat });
-              return;
-            }
-            setGame(startHand(game));
-          }}>
-            {t(lang, "nextHand")}
+}
+function Invite({ code, w }: { code: string; w: Words }) {
+  const link = roomLink(code, location.origin, location.pathname);
+  const [state, setState] = useState<"copy" | "copied" | "copyError">("copy");
+  return (
+    <>
+      <p>{w.code}</p>
+      <strong className="code">{code}</strong>
+      <button
+        className="primary"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(link);
+            setState("copied");
+          } catch {
+            setState("copyError");
+          }
+        }}
+      >
+        {w[state]}
+      </button>
+      <input
+        aria-label={w.copy}
+        readOnly
+        value={link}
+        onFocus={(e) => e.target.select()}
+      />
+      <p>{w.host}</p>
+    </>
+  );
+}
+// Static export has no access to the invite URL or the saved language.
+const subscribe = () => () => {};
+const isBrowser = () => true;
+const isServer = () => false;
+export function PokerApp() {
+  const hydrated = useSyncExternalStore(subscribe, isBrowser, isServer);
+  const [language, setLang] = useState<Lang>();
+  const lang =
+    language ??
+    (hydrated && localStorage.getItem("river-lang") === "zh" ? "zh" : "en");
+  const code = hydrated
+    ? normalizeRoomCode(new URLSearchParams(location.search).get("room") || "")
+    : "";
+  const [solo, setSolo] = useState<GameState | null>(null);
+  const [chosenPanel, setPanel] = useState<Panel | null>();
+  const [editedCode, setDraft] = useState<string>();
+  const draft = editedCode ?? code;
+  const [selectedGame,selectGame]=useState<Variant>("holdem");
+  const [localChat,setChat]=useState<ChatMessage[]>([]);
+  const room = useRoom(),
+    { session, busy, error } = room;
+  const w = strings[lang],
+    game = session?.game ?? solo,
+    seat = session?.seat ?? 0;
+  const messages=session?.messages??localChat;
+  const change=(l:Lang)=>{setLang(l);localStorage.setItem("river-lang",l);if(!session)room.clearError()};
+  const panel =
+    chosenPanel === undefined ? (!game && code ? "join" : null) : chosenPanel;
+  useEffect(() => {
+    document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
+    document.title = game?w.app+" · "+gameName(w,game.variant):w.app;
+  }, [lang, w,game]);
+  useEffect(() => {
+    if (!solo || solo.toAct === null || solo.toAct === 0) return;
+    const actor = solo.toAct;
+    const timer = setTimeout(
+      () =>
+        setSolo((prev) =>
+          prev === solo
+            ? applyAction(solo, actor, chooseBotAction(solo, actor))
+            : prev,
+        ),
+      770,
+    );
+    return () => clearTimeout(timer);
+  }, [solo]);
+  const close = () => {
+    if(busy)return;
+    if(!session)room.clearError();
+    setPanel(null);
+  };
+  const enter = async (code?: string) => {
+    if (await room.enter(code,selectedGame)){setSolo(null);setPanel(code ? null : "invite")}
+  };
+  const hero = game?.players[seat];
+  const act = (a: HeroAction) => {
+    close();
+    if (session) void room.submit({ kind: "action", action: a, seat });
+    else setSolo((prev) => prev && applyAction(prev, seat, a));
+  };
+  const next = (rebuy: boolean) => {
+    if (session)
+      void room.submit({ kind: rebuy ? "buyBack" : "nextHand", seat });
+    else if (solo) setSolo(rebuy ? buyBack(solo, seat) : startHand(solo));
+  };
+  const err = error ? (
+    <div className="error" role="alert">
+      {w[error]}
+    </div>
+  ) : null;
+  return (
+    <main className={game ? "playing" : "lobby"}>
+      <header>
+        {game ? (
+          <button className="quiet" aria-label={w.home} onClick={() => setPanel("exit")}>
+            <span aria-hidden>←</span> <span className="back-label">{w.home}</span>
           </button>
-        </div>
-      );
-    }
-    if (drawing) {
-      if (!heroTurn) {
-        return (
-          <div className="actions one">
-            <button className="act act-fold dashed" type="button" disabled>
-              {t(lang, "fold")}
+        ) : (
+          <div className="brand">
+            <AceOfSpades/>{w.app}
+          </div>
+        )}
+        {game && (
+          <div className="title">
+{gameName(w,game.variant)}
+ <small>{session?(error&&error!=="conflict"?w.lost:w.connected)+" · "+session.code:w.solo}</small>
+ </div>)}
+ <nav>
+ {game ? (<><button className="room-entry" onClick={()=>{selectGame(game.variant);setPanel(session?"invite":"room")}}>{w.roomTitle}</button>
+             <button
+              className="chat-button"
+              aria-label={w.chat}
+              onClick={() => setPanel("chat")}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="23"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                aria-hidden
+              >
+                <path d="M3 5Q3 3 6 3H18Q21 3 21 6V14Q21 17 18 17H10L4 21V17Q2 16 2 14Z" />
+                <path d="M6 10H8M11 10H13M16 10H18" />
+              </svg>
+</button>
+ <button aria-label={w.settings} onClick={()=>setPanel("settings")}>⋯</button></>
+          ) : (
+            <button
+              className="help"
+              aria-label={w.rules}
+              onClick={() => setPanel("rules")}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="21"
+                aria-hidden
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              >
+                <circle cx="12" cy="12" r="9.5" />
+                <path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.4 12 14M12 16v1.7" />
+              </svg>
+              <span>{w.rules}</span>
             </button>
-          </div>
-        );
-      }
-      const n = selected.length;
-      return (
-        <div className="actions two">
-          <button className="act act-stand" type="button" onClick={() => act({ type: "draw", discard: [] })}>
-            {t(lang, "standPat")}
+          )}
+{!game&&<button onClick={()=>change(lang==="zh"?"en":"zh")} aria-label={w.language}>{w.change}</button>}
+        </nav>
+      </header>
+      {!game ? (
+        <Lobby
+          w={w}
+          busy={busy}
+          solo={(v) => {
+            room.leave();
+            setChat([]);setSolo(createInitialState(v));
+          }}
+          create={v=>{selectGame(v);setPanel("room")}}
+          join={() => setPanel("join")}
+        >
+          {!panel && err}
+        </Lobby>
+      ) : (
+        <Table
+          key={(session?.code ?? "solo") + game.handNo}
+          {...{ game, seat, w, lang, act, next }}
+          online={!!session}
+          blocked={
+            busy
+              ? w.sending
+              : error && error !== "conflict"
+                ? w[error]
+                : session?.pending
+                  ? w.pending
+                  : ""
+          }
+          raise={() => setPanel("raise")}
+          reset={() => setSolo(createInitialState(game.variant))}
+          invite={() => setPanel("invite")}
+        />
+      )}
+      {game && error === "conflict" && err}
+{game&&messages.length>0&&<div className="caption" role="status" key={messages.at(-1)!.id}>
+  <b>{messages.at(-1)!.seat===seat?w.you:w.player+" "+(messages.at(-1)!.seat+1)}</b> {messages.at(-1)!.text}</div>}
+ {panel==="chat"&&game&&<Modal title={w.chat} w={w} close={close}>
+ <RoomChat w={w} seat={seat} messages={messages} sent={close} send={session?room.send:async text=>{
+ const item={id:crypto.randomUUID(),seat,text};setChat(previous=>[...previous,item].slice(-25));return true}}/>
+ </Modal>}
+ {panel==="settings"&&game&&<Modal title={w.settings} w={w} close={close}><Settings game={game} w={w} lang={lang} change={change}/></Modal>}
+ {panel==="rules"&&<Modal title={w.rules} w={w} close={close}>{variants.map(v=><Guide key={v} v={v} w={w}/>)}<p>{w.scale}</p></Modal>}
+ {panel==="room"&&!session&&<Modal pending={busy} title={w.roomTitle} w={w} close={close}>
+ <p>{error?w.roomOffline:w.local}</p>
+ <label>{w.game}<select value={selectedGame} disabled={busy} onChange={e=>selectGame(e.target.value as Variant)}>{variants.map(v=><option key={v} value={v}>{gameName(w,v)}</option>)}</select></label>
+ <button className="primary" disabled={busy} onClick={()=>enter()}>{busy?w.sending:w.create}</button>
+ <button disabled={busy} onClick={()=>{room.clearError();setPanel("join")}}>{w.join}</button>{err}
+ </Modal>}
+ {panel==="join"&&!session&&(
+        <Modal pending={busy} title={w.join} w={w} close={close}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (draft.length === 6) void enter(draft);
+            }}
+          >
+            <label>
+              {w.link}
+              <input
+                autoFocus
+                value={draft}
+                maxLength={6}
+                placeholder="ABC123"
+                autoComplete="off"
+                onChange={(e) => setDraft(normalizeRoomCode(e.target.value))}
+              />
+            </label>
+            {err}
+            <button className="primary" disabled={busy || draft.length !== 6}>
+              {busy ? w.sending : w.join}
+            </button>
+          </form>
+        </Modal>
+      )}
+      {panel === "invite" && session && (
+        <Modal title={w.invite} w={w} close={close}>
+          <p>{error?w.roomOffline:w.roomConnected}</p><Invite w={w} code={session.code} />
+        </Modal>
+      )}
+      {panel === "exit" && (
+        <Modal title={w.leave} w={w} close={close}>
+          <p>{session ? w.exit : w.soloExit}</p>
+          {session && (
+            <p>
+              {w.code} · {session.code}
+            </p>
+          )}
+          <button
+            disabled={busy}
+            className="primary"
+            onClick={() => {
+              if (session) setDraft(session.code);
+              room.leave();
+              setSolo(null);
+              close();
+            }}
+          >
+            {w.home}
           </button>
-          <button className="act act-raise" type="button" onClick={() => act({ type: "draw", discard: selected })}>
-            {n === 0 ? t(lang, "discard") : `${t(lang, "discard")} ${n}`}
-          </button>
-        </div>
-      );
-    }
-    if (betting && heroTurn) {
-      if (callAmt === 0) {
+          <button onClick={close}>{w.back}</button>
+        </Modal>
+      )}
+      {panel === "raise" && game && hero && game.toAct === seat && (
+        <Modal title={game.currentBet ? w.raise : w.bet} w={w} close={close}>
+          <Bet game={game} seat={seat} w={w} place={act} />
+        </Modal>
+      )}
+    </main>
+  );
+}
+
+type TableProps = {
+  game: GameState;
+  seat: number;
+  online: boolean;
+  w: Words;
+  lang: Lang;
+  blocked: string;
+  act: (a: HeroAction) => void;
+  next: (buy: boolean) => void;
+  raise: () => void;
+  reset: () => void;
+  invite: () => void;
+};
+function Table({
+  game: g,
+  seat,
+  online,
+  w,
+  lang,
+  blocked,
+  act,
+  next,
+  raise,
+  reset,
+  invite,
+}: TableProps) {
+  const [picked, setPicked] = useState<number[]>([]);
+  const hero = g.players[seat],
+    turn = g.toAct === seat,
+    draw = g.street === "draw",
+    done = g.street === "showdown",
+    waiting = done && !g.winners.length;
+  const live = g.players.filter((p) => !p.sittingOut && p.stack > 0).length;
+  const reveal =
+    done &&
+    g.players.filter((p) => !p.folded && p.hole.length).length > 1 &&
+    hero.hole.length > 0;
+  const name = (id: number) =>
+    id === seat
+      ? w.you
+      : online
+        ? w.player + " " + (id + 1)
+        : lang === "zh"
+          ? ["你", "洛德", "阿飛", "希爾", "韋斯", "阿健"][id]
+          : g.players[id].nameEn;
+  const marker = (id: number) => (
+    <span className="markers">
+      {g.bringInSeat===id&&g.street==="third"&&<b aria-label={w.bring}>BI</b>}
+      {g.dealer === id && <b aria-label={w.deal}>D</b>}
+      {g.sbSeat === id && <b aria-label={w.sb}>SB</b>}
+      {g.bbSeat === id && <b aria-label={w.bb}>BB</b>}
+    </span>
+  );
+  const bet = (id: number) =>
+    g.players[id].bet > 0 ? (
+      <span className="wager" aria-label={w.betLabel + " " + g.players[id].bet}>
+        <i />
+        {chips(g.players[id].bet)}
+      </span>
+    ) : null;
+  const call = Math.min(hero.stack, toCallAmount(g, seat));
+  const canPick = draw && turn && !blocked;
+  const status =
+    blocked ||
+    (waiting
+      ? w.waiting
+      : done
+        ? !hero.stack
+          ? w.out
+          : live < 2
+            ? online
+              ? w.ready
+              : w.end
+            : w.showdown
+        : !hero.hole.length
+          ? w.late
+          : turn
+            ? draw
+              ? w.pick
+              : w.yourTurn
+            : w.wait + " " + name(g.toAct!));
+  function controls() {
+    if (blocked) return null;
+    if (done) {
+      if (!hero.stack)
         return (
-          <div className="actions">
-            <button className="act act-fold" type="button" onClick={() => act({ type: "fold" })}>{t(lang, "fold")}</button>
-            <button className="act act-call" type="button" onClick={() => act({ type: "check" })}>{t(lang, "check")}</button>
-            <button className="act act-raise" type="button" onClick={() => setRaiseOpen((v) => !v)}>{t(lang, "bet")}</button>
-          </div>
-        );
-      }
-      return (
-        <div className="actions">
-          <button className="act act-fold" type="button" onClick={() => act({ type: "fold" })}>{t(lang, "fold")}</button>
-          <button className="act act-call" type="button" onClick={() => act({ type: "call" })}>
-            {t(lang, "call")}
-            <small>{formatChips(Math.min(callAmt, hero!.stack))}</small>
+          <button className="primary" onClick={() => next(true)}>
+            {w.buy} · 50 BB
           </button>
-          <button className="act act-raise" type="button" onClick={() => setRaiseOpen((v) => !v)}>{t(lang, "raise")}</button>
-        </div>
-      );
+        );
+      if (live < 2)
+        return (
+          <button onClick={online ? invite : reset}>
+            {online ? w.invite : w.reset}
+          </button>
+        );
+      if (!waiting)
+        return (
+          <button className="primary" onClick={() => next(false)}>
+            {w.next} →
+          </button>
+        );
+      return null;
     }
+    if (!turn) return null;
+    if (draw)
+      return (
+        <>
+          <button onClick={() => act({ type: "draw", discard: [] })}>
+            {w.pat}
+          </button>
+          <button
+            className="primary"
+            disabled={!picked.length}
+            onClick={() => act({ type: "draw", discard: picked })}
+          >
+            {w.discard} {picked.length || ""}
+          </button>
+        </>
+      );
     return (
-      <div className="actions one">
-        <button className="act act-fold dashed" type="button" disabled>
-          {t(lang, "fold")}
+      <>
+        <button className="fold" onClick={() => act({ type: "fold" })}>
+          {w.fold}
         </button>
-      </div>
+        <button
+          className="call"
+          onClick={() => act({ type: call ? "call" : "check" })}
+        >
+          {call ? w.call + " " + chips(call) : w.check}
+        </button>
+        {canRaise(g, seat) && (
+          <button className="primary" onClick={raise}>
+            {g.currentBet ? w.raise : w.bet}
+          </button>
+        )}
+      </>
     );
   }
-}
-
-
-function readClientId(): string {
-  const key = "poker-client-id";
-  const existing = window.localStorage.getItem(key);
-  if (existing) return existing;
-  const created = window.crypto.randomUUID();
-  window.localStorage.setItem(key, created);
-  return created;
-}
-
-
-function visualSeat(seat: number, mySeat: number): number {
-  return (seat - mySeat + 6) % 6;
-}
-
-
-function subscribeNoop() {
-  return () => {};
-}
-
-function readUrlRoom(): string {
-  return normalizeRoomCode(new URLSearchParams(window.location.search).get("room") ?? "");
-}
-
-function RoomPanel({
-  lang,
-  code,
-  joinDraft,
-  copied,
-  syncStatus,
-  onJoinDraft,
-  onCreate,
-  onJoin,
-  onCopy,
-  onClose,
-}: {
-  lang: Lang;
-  code: string;
-  joinDraft: string;
-  copied: boolean;
-  syncStatus: SyncStatus | "idle";
-  onJoinDraft: (value: string) => void;
-  onCreate: () => void;
-  onJoin: () => void;
-  onCopy: () => void;
-  onClose: () => void;
-}) {
-  const failed = syncStatus === "not-connected" || syncStatus === "error";
-  const missing = syncStatus === "missing-room";
-  const connected = syncStatus === "connected";
   return (
-    <div className="room-panel" role="dialog" aria-label={t(lang, "room")}>
-      <div className="tourney-head">
-        <div className="tourney-kicker">{t(lang, "room")}</div>
-        <button className="close-x" type="button" onClick={onClose} aria-label={t(lang, "close")}>×</button>
-      </div>
-      {connected ? <p className="sync-flag">{t(lang, "syncOn")}</p> : null}
-      {failed ? <p className="sync-flag">{t(lang, "syncOff")}</p> : null}
-      {failed ? <p className="sync-detail">{t(lang, "syncOffDetail")}</p> : null}
-      {missing ? <p className="sync-flag">{t(lang, "roomMissing")}</p> : null}
-      <button className="room-primary" type="button" onClick={onCreate}>{t(lang, "createRoom")}</button>
-      {code ? (
-        <div className="room-code">
-          <span>{t(lang, "roomCode")}</span>
-          <b>{code}</b>
-          <button type="button" onClick={onCopy}>{copied ? t(lang, "copied") : t(lang, "copyLink")}</button>
+    <>
+      <div className={"board "+g.variant}>
+        <div className="felt">
+          <div className="stamp">
+            <Crest />
+          </div>
         </div>
-      ) : null}
-      <label className="room-join">
-        <span>{t(lang, "joinRoom")}</span>
-        <input
-          value={joinDraft}
-          onChange={(e) => onJoinDraft(normalizeRoomCode(e.target.value))}
-          maxLength={6}
-          autoCapitalize="characters"
-          spellCheck={false}
-        />
-      </label>
-      <button className="room-primary ghost" type="button" onClick={onJoin}>{t(lang, "joinRoom")}</button>
-      {syncStatus === "idle" ? <p className="sync-detail">{t(lang, "localTable")}</p> : null}
-    </div>
+        <div className="info">{g.variant==="stud"?w.ante+" 10":w.blinds+" 50 / 100"}</div>
+        <div className="number">
+          {w.hand} #{g.handNo}
+        </div>
+        <div className="pot" aria-live="polite">
+          {g.board.length > 0 && (
+            <div className="community">
+              {g.board.map((card, i) => (
+                <PlayingCard card={card} order={i} key={cardId(card)} />
+              ))}
+            </div>
+          )}
+          <div className="pot-details">
+            {waiting ? (
+              <>
+                <strong>
+                  {g.players.filter((p) => !p.sittingOut).length} / 6
+                </strong>
+                <small>{w.joined}</small>
+              </>
+            ) : (
+              <>
+                <div className="phase">
+                  {done
+                    ? g.winners.map(name).join(" + ") + " · " + w.winner
+                    : w[g.street]}
+                </div>
+                {g.variant === "draw" && !done && (
+                  <small>{g.drawsLeft ? w.drawOne : w.drawZero}</small>
+                )}
+                <strong>
+                  <i />
+                  {chips(
+                    done
+                      ? g.players.reduce((s, p) => s + p.committed, 0)
+                      : potTotal(g),
+                  )}
+                </strong>
+                <small>
+                  {done ? w.paid : w.pot} · {w.chips}
+                </small>
+                {done && <b>{lang === "zh" ? g.winnerTextZh : g.winnerTextEn}</b>}
+              </>
+            )}
+          </div>
+        </div>
+        {g.players
+          .filter((p) => p.id !== seat)
+          .map((p) => {
+            const id = p.id,
+              empty = p.sittingOut,
+              active = g.toAct === id;
+            const state = p.folded
+              ? w.folded
+              : done && !p.stack
+                ? w.out
+                : p.allIn && !done
+                  ? w.all
+                  : p.drew != null && !done
+                    ? p.drew
+                      ? w.drawn + " " + p.drew
+                      : w.stand
+                    : "";
+            return (
+              <div
+                className={
+                  "seat pos" +
+                  ((id - seat + 6) % 6) +
+                  (active ? " active" : "") +
+                  (g.winners.includes(id) ? " winner" : "") +
+                  (empty ? " vacant" : "")
+                }
+                key={id}
+              >
+                {empty ? (
+                  <span>{online ? w.empty : w.sit}</span>
+                ) : (
+                  <>
+                    {(reveal ||g.variant==="stud") && !p.folded && p.hole.length ? (
+                      <div className="shown">
+                        {(reveal?p.hole:upcards(p.hole)).map((c) => (
+                          <PlayingCard key={cardId(c)} card={c} />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="face">
+                        <Portrait seat={id} />
+                        {!!p.hole.length && !p.folded && !done && (
+                          <div className="backs">
+                            {p.hole.map((_, i) => (
+                              <i key={i} />
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="plate">
+                      {marker(id)}
+                      <span>{name(id)}</span>
+                      <b>{formatBB(p.stack)}</b>
+                    </div>
+                    {bet(id) || (state && <small>{state}</small>)}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        <div
+          className={
+            "hero" +
+            (turn ? " active" : "") +
+            (g.winners.includes(seat) ? " winner" : "")
+          }
+        >
+          {bet(seat)}
+          <div className="hand">
+            {displayHand(hero.hole).map(({ card, index }, order) => (
+<div className="slot" key={cardId(card)}>
+ {g.variant==="stud"&&<small>{index>=2&&index<6?w.up:w.down}</small>}
+              <PlayingCard
+                card={card}
+                order={order}
+                selected={canPick && picked.includes(index)}
+                onClick={
+                  canPick
+                    ? () =>
+                        setPicked((prev) =>
+                          prev.includes(index)
+                            ? prev.filter((i) => i !== index)
+                            : [...prev, index],
+                        )
+                    : undefined
+                }
+              /></div>
+            ))}
+          </div>
+          <div className="identity">
+            <Portrait seat={0} />
+            {marker(seat)}
+            {w.you}
+            <b>{formatBB(hero.stack)}</b>
+            {(hero.folded||currentLabel(g,seat,lang==="zh")) && (
+              <small>
+                {hero.folded ? w.folded : currentLabel(g,seat,lang==="zh")}
+              </small>
+            )}
+          </div>
+        </div>
+      </div>
+      <footer>
+        <div role="status">{status}</div>
+        <div className="actions">{controls()}</div>
+      </footer>
+    </>
   );
-}
-
-function Tournament({
-  lang,
-  levelLeft,
-  heroStack,
-  onClose,
-}: {
-  lang: Lang;
-  levelLeft: number;
-  heroStack: number;
-  onClose: () => void;
-}) {
-  const mm = String(Math.floor(levelLeft / 60)).padStart(2, "0");
-  const ss = String(levelLeft % 60).padStart(2, "0");
-  const progress = 1 - levelLeft / (8 * 60);
-  const circ = 2 * Math.PI * 96;
-  return (
-    <div className="tourney">
-      <div className="tourney-head">
-        <div>
-          <div className="tourney-kicker">2-7 NL SINGLE DRAW FREEROLL</div>
-          <div className="tourney-sub">LEVEL 1 · {mm}:{ss} · 50 / 100 (25)</div>
-          <div className="tourney-count">103 / 107</div>
-        </div>
-        <button className="close-x" type="button" onClick={onClose} aria-label={t(lang, "close")}>×</button>
-      </div>
-      <div className="tabs" aria-hidden>
-        <span>☆</span>
-        <span className="on">ⓘ</span>
-        <span>♠</span>
-        <span>☺</span>
-        <span>☰</span>
-        <span>$</span>
-      </div>
-      <div className="ring-wrap">
-        <svg viewBox="0 0 220 220">
-          <circle cx="110" cy="110" r="96" fill="none" stroke="rgba(20,80,72,0.8)" strokeWidth="10" />
-          <circle
-            cx="110"
-            cy="110"
-            r="96"
-            fill="none"
-            stroke="#2ec4b0"
-            strokeWidth="10"
-            strokeLinecap="round"
-            strokeDasharray={`${circ * Math.max(0.08, progress)} ${circ}`}
-          />
-        </svg>
-        <div className="ring-center">
-          <div className="lvl">{lang === "zh" ? "目前級別" : "Current Level"}</div>
-          <div className="blinds">50 / 100 (25)</div>
-          <div className="time">{mm}:{ss}</div>
-          <div className="next">60 / 120 (30)</div>
-          <div className="next">{lang === "zh" ? "下一級" : "Next Level"}</div>
-        </div>
-      </div>
-      <div className="stack-line">
-        <div className="my-stack">
-          <b>{formatCompact(heroStack)}</b>
-          {lang === "zh" ? "我的籌碼" : "My Stack"}
-        </div>
-        <div className="line" />
-        <div className="stack-dot" style={{ left: "8%" }} />
-        <div className="stack-dot" style={{ left: "48%" }} />
-        <div className="stack-me" style={{ left: "92%" }} />
-        <div className="stack-labels">
-          <div><b>1.60K</b><span>{t(lang, "minStack")}</span></div>
-          <div><b>5.19K</b><span>{t(lang, "avgStack")}</span></div>
-          <div><b>11.35K</b><span>{t(lang, "maxStack")}</span></div>
-        </div>
-      </div>
-      <div className="tourney-stats">
-        <div><b>16:17</b><span>{t(lang, "lateReg")}</span></div>
-        <div><b>104 / 108</b><span>{t(lang, "players")}</span></div>
-        <div><b>46m 17s</b><span>{t(lang, "nextBreak")}</span></div>
-      </div>
-      <p style={{ textAlign: "center", color: "rgba(214,232,228,0.55)", marginTop: 28 }}>{t(lang, "playChips")}</p>
-    </div>
-  );
-}
-
-function formatCompact(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(2).replace(/0$/, "")}K`;
-  return formatChips(n);
 }

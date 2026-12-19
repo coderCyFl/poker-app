@@ -1,5 +1,5 @@
 import type { Card } from "./cards";
-import { applyAction, startHand, type GameState } from "./game";
+import { applyAction, buyBack, startHand, type GameState } from "./game";
 import {
   occupiedSeats,
   prepareOnlineState,
@@ -32,7 +32,23 @@ export async function sealRoomExtras(
     const bundle: DealerBundle = { deck: (state.deck ?? []).slice(), hands };
     dealerSealed = await sealJson(bundle, dealerKey);
   }
-  return { dealerClientId, sealedHands, dealerSealed };
+  const shown=state.players.filter(p=>!p.folded && p.hole.length>0);
+  const sealedShowdown:Record<string,SealedBlob>={};
+  if(state.street==="showdown" && shown.length>1){
+    const reveal=Object.fromEntries(shown.map(p=>[p.id,p.hole]));
+    for(const [id,claim] of Object.entries(seats)){
+      if(claim.publicKey && hands[id]?.length) sealedShowdown[id]=await sealJson(reveal,claim.publicKey);
+    }
+  }
+  return { dealerClientId, sealedHands, dealerSealed, sealedShowdown };
+}
+
+export async function playerView(doc:RoomDoc,seat:number){
+  const own=await openOwnHole(doc,seat);
+  if(own.length!==doc.public.players[seat].holeCount) throw new Error("keys");
+  const reveal=doc.sealedShowdown?.[seat];
+  const known=reveal?await openJson<Record<string,Card[]>>(reveal,(await loadRoomKeyPair()).privateKey):{};
+  return viewFromRoom(doc,seat,own,known);
 }
 
 export async function openOwnHole(doc: RoomDoc, mySeat: number): Promise<Card[]> {
@@ -96,11 +112,11 @@ export function seatOfClient(seats: Record<string, SeatClaim>, clientId: string)
   for (const [seat, claim] of Object.entries(seats)) {
     if (claim.clientId === clientId) return Number(seat);
   }
-  return 0;
+  return -1;
 }
 
 function seatNeedsCards(state: GameState, occupied: Set<number>): boolean {
-  return state.players.some((p) => occupied.has(p.id) && p.hole.length === 0);
+  return state.players.some((p) => occupied.has(p.id) && p.stack>0 && p.hole.length === 0);
 }
 
 function seatingOutOfDate(doc: RoomDoc, occupied: Set<number>): boolean {
@@ -125,6 +141,7 @@ export async function dealerAdvance(doc: RoomDoc, clientId: string): Promise<{ d
   if (dealerId !== clientId) return null;
   const bundle = await openDealerBundle(doc, clientId);
   const dealerSeat = seatOfClient(doc.seats, clientId);
+  if(!bundle || dealerSeat<0) throw new Error("keys");
   let state = viewFromRoom(doc, dealerSeat, [], bundle?.hands ?? {});
   state = applyDealerBundle(state, bundle);
   const occupied = occupiedSeats(doc.seats);
@@ -132,17 +149,24 @@ export async function dealerAdvance(doc: RoomDoc, clientId: string): Promise<{ d
 
   let changed = false;
   if (doc.pending) {
-    if (doc.pending.kind === "nextHand") {
+    if (!occupied.has(doc.pending.seat)) throw new Error("conflict");
+    if(doc.pending.kind==="buyBack"){
+      state=buyBack(state,doc.pending.seat);
+    } else if (doc.pending.kind === "nextHand" && state.street==="showdown" && state.players.filter(p=>!p.sittingOut && p.stack>0).length>=2) {
       state = startHand(state);
-    } else {
+    } else if(doc.pending.kind==="action") {
       state = applyAction(state, doc.pending.seat, doc.pending.action);
     }
     changed = true;
   } else if (
     occupied.size >= 2 &&
     seatNeedsCards(state, occupied) &&
-    (state.street === "showdown" || nobodyActed(state))
+    state.players.filter(p=>!p.sittingOut && p.stack>0).length>=2 &&
+    ((state.street === "showdown" && !state.winners.length) ||
+     (state.street==="predraw" && nobodyActed(state) && state.players.filter(p=>p.hole.length).length<2))
   ) {
+    // Restore blinds if recovering an incomplete initial deal.
+    if (state.street==="predraw") for(const player of state.players) player.stack+=player.committed;
     state = startHand(state);
     changed = true;
   } else if (seatingOutOfDate(doc, occupied) || sealedHandMissing(doc, state, occupied)) {
@@ -151,5 +175,6 @@ export async function dealerAdvance(doc: RoomDoc, clientId: string): Promise<{ d
   if (!changed) return null;
   const rev = (doc.rev ?? 0) + 1;
   const packed = await packSealedRoom(state, doc.seats, rev, dealerId, null);
+  packed.chat=doc.chat;
   return { doc: packed, state };
 }

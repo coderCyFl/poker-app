@@ -66,7 +66,7 @@ function lowName(high: number, zh: boolean): string {
 
 export function evaluate27(cards: Card[]): EvaluatedHand {
   if (cards.length !== 5) {
-    throw new Error("2-7 evaluation needs exactly 5 cards");
+    throw new Error("Expected five cards");
   }
   const grouped = counts(cards);
   const desc = ranksDesc(cards);
