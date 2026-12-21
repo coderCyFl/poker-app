@@ -94,7 +94,7 @@ function advanceTurn(s: GameState, now: number) {
   for (const t of c.bets) s.players[t.seat].stack += t.returned;
   c.phase = "settled";
   s.toAct = null;
-  s.deadline = now + 5000;
+  s.deadline = now + (s.dealSeconds??5)*1000;
 }
 export function casinoTick(prev: GameState, now: number, rng = Math.random) {
   if (!prev.casino || !prev.deadline || now < prev.deadline) return prev;

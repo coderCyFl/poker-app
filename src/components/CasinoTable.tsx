@@ -1,3 +1,5 @@
+import { Brand, CountdownTimer, Portrait } from "./Artwork";
+import { current } from "@/lib/ledger";
 import { useEffect, useRef, useState } from "react";
 import { PlayingCard } from "./PlayingCard";
 import { choices, natural, total } from "@/lib/blackjack";
@@ -78,26 +80,41 @@ export function CasinoTable({
     stack = g.players[seat].stack;
   const [side, select] = useState<Side>("player");
   const [amount, setAmount] = useState(0);
-  const betting = c.phase === "betting" && !mine;
+  const betting =
+    c.phase === "betting" &&
+    !mine &&
+    !g.ledger?.ending &&
+    !current(g.ledger, seat)?.leaving;
   const unit = betUnit(c);
   const name = (id: number) =>
-    id === seat ? w.you : w.player + " " + (id + 1);
+    id === seat
+      ? w.you
+      : (current(g.ledger, id)?.name ?? w.player + " " + (id + 1));
   const winner = c.road.at(-1);
   const turn = g.toAct === seat;
   const result = mine ? mine.returned - mine.spent : 0;
   return (
     <>
-      <section className="casino-board">
+      <section className={"casino-board " + c.kind}>
         <div className="round-info">
           <span>
             {w.round} #{g.handNo}
           </span>
           <strong>
+            <CountdownTimer
+              seconds={seconds}
+              total={
+                settled ? (g.dealSeconds ?? 5) : c.phase === "playing" ? 30 : 15
+              }
+            />
             {settled ? w.newRound : w[c.phase]} · {seconds}
             {w.seconds}
           </strong>
         </div>
         <div className="casino-felt">
+          <div className="round-logo">
+            <Brand />
+          </div>
           {bj ? (
             <>
               <div className="dealer-zone">
@@ -158,6 +175,9 @@ export function CasinoTable({
                   }
                 >
                   <b className="ticket-amount" key={t.spent}>
+                    <Portrait
+                      seat={current(g.ledger, t.seat)?.avatar ?? t.seat}
+                    />{" "}
                     {name(t.seat)} · {!bj && sideName(w, t.side)} {t.spent}{" "}
                     {t.insured ? " · " + w.insurance + " " + t.insured : ""}{" "}
                     {settled && <span className="award"> → {t.returned}</span>}

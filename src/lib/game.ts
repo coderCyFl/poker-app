@@ -36,6 +36,8 @@ export type Player = {
 };
 
 export type RoundInfo = {
+  ledger?:import("./ledger").Ledger;
+  dealSeconds?:number;
   casino?:import("./casino").Casino;
   mix?:import("./mixed").Rotation;
   history?:{variant:Variant;hand:number;awards:{seat:number;amount:number}[]}[];

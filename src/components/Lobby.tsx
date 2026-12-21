@@ -1,144 +1,222 @@
+import { useState, type ReactNode } from "react";
 import type { Mode } from "@/lib/mixed";
-import { PlayingCard } from "./PlayingCard";
-import { useState } from "react";
-import { gameName } from "@/lib/i18n";
+import { gameName, type Words } from "@/lib/i18n";
 import { variants } from "@/lib/variants";
-import styles from "@/app/page.module.css";
-import type { ReactNode } from "react";
-import type { Words } from "@/lib/i18n";
+import { base, Brand, Icon, Portrait } from "./Artwork";
+import { usePrefs, t } from "./ThemeProvider";
 import "./lobby.css";
-
-export function AceOfSpades() {
+export const modes: Mode[] = [...variants, "mixed", "blackjack", "baccarat"];
+export function GameCard({
+  w,
+  v,
+  choose,
+}: {
+  w: Words;
+  v: Mode;
+  choose: () => void;
+}) {
+  const index = modes.indexOf(v);
   return (
-    <svg className="ace" viewBox="0 0 72 100" aria-hidden="true">
-      <rect x="1" y="1" width="70" height="98" rx="6" fill="#f3ecda" />
-      <rect
-        x="4"
-        y="4"
-        width="64"
-        height="92"
-        rx="3"
-        fill="none"
-        stroke="#b29865"
-        strokeWidth=".8"
-      />
-      <g fill="#132923">
-        <g id="ace-corner">
-          <text
-            x="12"
-            y="18"
-            textAnchor="middle"
-            fontFamily="Georgia,serif"
-            fontSize="13"
-          >
-            A
-          </text>
-          <path d="M12 20c-1 2-4 3-4 5s2 3 3.5 1L10 29h4l-1.5-3c1.5 2 3.5 1 3.5-1s-3-3-4-5Z" />
-        </g>
-        <use href="#ace-corner" transform="rotate(180 36 50)" />
-        <path d="M36 23C30 34 14 39 14 52c0 12 15 15 20 5-1 7-4 11-9 15h22c-5-4-8-8-9-15 5 10 20 7 20-5 0-13-16-18-22-29Z" />
-      </g>
-      <path
-        d="M36 30C30 38 18 42 18 52c0 7 8 10 13 4M36 30C42 38 54 42 54 52c0 7-8 10-13 4M30 69h12"
-        fill="none"
-        stroke="#c2a46c"
-        strokeWidth="1"
-      />
-      <path
-        fill="#dcc189"
-        d="m36 37 2.3 9.7L46 49l-7.7 2.3L36 61l-2.3-9.7L26 49l7.7-2.3Z"
-      />
-    </svg>
+    <button className="game-card" onClick={choose}>
+      <span
+        className="illustration"
+        style={{ backgroundImage: "url(" + base + "/art/" + index + ".svg)" }}
+      >
+        <small aria-label={w.seats}>
+          <Icon name="group" size={14} />6
+        </small>
+      </span>
+      <span className="tile-copy">
+        <b>
+          {v === "mixed" ? w.mixed : gameName(w, v)}
+          <Icon name="next" size={15} />
+        </b>
+        <small>
+          {t(
+            w,
+            [
+              "No-limit · 2 hole cards",
+              "Pot-limit · 4 hole cards",
+              "Antes · 7 cards",
+              "Lowball · One draw",
+              "Custom rotation",
+              "Beat the dealer",
+              "Player, Banker or Tie",
+            ][index],
+            [
+              "無限注 · 兩張底牌",
+              "底池限注 · 四張底牌",
+              "前注 · 七張牌",
+              "低牌勝 · 一次換牌",
+              "自訂輪替",
+              "挑戰莊家",
+              "閒家、莊家或和局",
+            ][index],
+          )}
+        </small>
+      </span>
+    </button>
   );
 }
-
-const groups = {
-  poker: variants,
-  mixed: ["mixed"],
-  casino: ["blackjack", "baccarat"],
-} as const;
-const art: Record<Mode, number[]> = {
-  holdem: [14, 14],
-  omaha: [10, 11, 12, 13],
-  stud: [7, 7, 7],
-  draw: [7, 5, 2],
-  mixed: [14, 7, 2, 13],
-  blackjack: [14, 13],
-  baccarat: [5, 4],
-};
 type Props = {
   w: Words;
-  busy: boolean;
+  children: ReactNode;
   solo: (v: Mode) => void;
   create: (v: Mode) => void;
-  rules: (v: Mode) => void;
+  choose: (v: Mode) => void;
   join: () => void;
-  children: ReactNode;
+  resume?: string;
+  rejoin: () => void;
+  open: (panel: "history" | "appearance" | "settings" | "rules") => void;
+  change: () => void;
 };
-export function Lobby({ w, busy, solo, create, join, rules, children }: Props) {
-  const [filter, setFilter] = useState<keyof typeof groups | "all">("all");
+export function Lobby({
+  w,
+  children,
+  solo,
+  create,
+  choose,
+  join,
+  resume,
+  rejoin,
+  open,
+  change,
+}: Props) {
+  const [category, set] = useState(0);
+  const { p } = usePrefs();
+  const history = t(w, "History", "紀錄");
+  const rules = () => open("rules");
+  const home = () => {
+    set(0);
+    window.scrollTo(0, 0);
+  };
   return (
-    <section className={styles.home}>
-      <div className={styles.heading}>
-        <div>
-          <h1>{w.modes}</h1>
-          <span>{w.play}</span>
-        </div>
-        <button disabled={busy} onClick={join}>
-          {w.join} ↗
-        </button>
-      </div>
-      <div role="group" aria-label={w.categories} className={styles.tabs}>
-        {(["all", "poker", "mixed", "casino"] as const).map((k) => (
-          <button
-            key={k}
-            onClick={() => setFilter(k)}
-            aria-pressed={filter === k}
-          >
-            {k === "all" ? w.allGames : w[k]}
+    <>
+      <header>
+        <div className="wrap">
+          <button className="brand" onClick={home}>
+            <Brand />
           </button>
-        ))}
-      </div>
-      {(["poker", "mixed", "casino"] as const).map((group, i) =>
-        filter === "all" || filter === group ? (
-          <section className={styles.group} key={group}>
-            <h2>
-              {"♠♣♦"[i]} {w[group]}
-            </h2>
-            <div className={styles.list}>
-              {groups[group].map((v) => (
-                <article key={v}>
-                  <div className={styles.art} aria-hidden>
-                    {art[v].map((rank, index) => (
-                      <PlayingCard
-                        key={index}
-                        card={{
-                          rank,
-                          suit: (["s", "h", "c", "d"] as const)[index],
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <h3>{gameName(w, v)}</h3>
-                  <p>{w[`${v}Short`]}</p>
-                  <button className={styles.help} onClick={() => rules(v)}>
-                    {w.rules} ↗
-                  </button>
-                  <div className={styles.controls}>
-                    <button disabled={busy} onClick={() => solo(v)}>
-                      {w.single}
-                    </button>
-                    <button disabled={busy} onClick={() => create(v)}>
-                      {w.choose}
-                    </button>
-                  </div>
-                </article>
-              ))}
+          <div className="wide-links">
+            <button onClick={home}>{w.home}</button>
+            <button onClick={() => open("history")}>{history}</button>
+            <button onClick={rules}>{w.rules}</button>
+          </div>
+          <nav>
+            <button onClick={change} aria-label={w.language}>
+              <Icon name="globe" size={18} />
+              {w.change}
+            </button>
+            <button
+              onClick={() => open("appearance")}
+              aria-label={t(w, "Appearance", "外觀")}
+            >
+              <Icon name="theme" />
+            </button>
+            <button onClick={() => open("settings")} aria-label={w.settings}>
+              <Icon name="settings" />
+            </button>
+            <button className="profile" onClick={() => open("settings")}>
+              <Portrait seat={p.avatar} />
+              <span>{p.nickname}</span>
+            </button>
+          </nav>
+        </div>
+      </header>
+      <section className="wrap">
+        <div className="heading">
+          <h1>{t(w, "Game lobby", "遊戲大廳")}</h1>
+          <button className="mobile-rules" onClick={rules}>
+            <Icon name="info" size={17} />
+            {w.rules}
+          </button>
+          <div className="room-actions">
+            <button onClick={home}>
+              <Icon name="grid" />
+              {w.home}
+            </button>
+            <button onClick={() => create("holdem")}>
+              <Icon name="plus" />
+              {w.create}
+            </button>
+            <button onClick={join}>
+              <Icon name="join" />
+              {w.join}
+            </button>
+            {resume && (
+              <button onClick={rejoin}>
+                <Icon name="play" />
+                {w.resume}
+                <span> · {resume}</span>
+              </button>
+            )}
+            <button onClick={() => open("history")}>
+              <Icon name="clock" />
+              {history}
+            </button>
+          </div>
+        </div>
+        {children}
+        {category === 0 && (
+          <section className="feature">
+            <div
+              className="orbit-art"
+              style={{ backgroundImage: "url(" + base + "/art/feature.svg)" }}
+            />
+            <div
+              className="compact-art"
+              style={{ backgroundImage: "url(" + base + "/art/compact.svg)" }}
+            />
+            <strong>
+              <Icon name="bolt" size={15} />
+              {t(w, "Featured", "精選遊戲")}
+            </strong>
+            <button className="feature-title" onClick={() => choose("holdem")}>
+              {w.holdemTitle}
+            </button>
+            <p>
+              {w.nl}　·　{t(w, "2–6 players", "2–6 人")}
+            </p>
+            <div className="feature-buttons">
+              <button className="primary" onClick={() => solo("holdem")}>
+                <Icon name="play" size={15} />
+                {t(w, "Quick play", "快速開始")}
+              </button>
+              <button onClick={() => create("holdem")}>
+                <Icon name="group" size={17} />
+                {t(w, "With friends", "與朋友玩")}
+              </button>
             </div>
           </section>
-        ) : null,
-      )}
-      {children}
-    </section>
+        )}
+        <div className="filters" role="group" aria-label={w.categories}>
+          {[
+            t(w, "All games", "全部遊戲"),
+            w.poker,
+            t(w, "Mixed", "混合"),
+            t(w, "Casino", "娛樂場"),
+          ].map((name, i) => (
+            <button
+              key={i}
+              aria-pressed={category === i}
+              onClick={() => set(i)}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <div className="tiles">
+          {[
+            modes.slice(1),
+            modes.slice(0, 4),
+            ["mixed" as const],
+            modes.slice(5),
+          ][category].map((v) => (
+            <GameCard key={v} w={w} v={v} choose={() => choose(v)} />
+          ))}
+        </div>
+        <p className="hint">{w.play}</p>
+      </section>
+    </>
   );
 }

@@ -1,3 +1,12 @@
+import {
+  type Ledger,
+  current,
+  enroll,
+  rebuy,
+  record,
+  requestExit,
+} from "./ledger";
+import { archive } from "./archive";
 import { casinoTick, casinoAction } from "./casino";
 import { rotation } from "./mixed";
 import { advancePoker } from "./rounds";
@@ -55,6 +64,21 @@ export async function sealRoomExtras(
   return { dealerClientId, sealedHands, dealerSealed, sealedShowdown };
 }
 
+async function readBook(doc: RoomDoc, seat: number) {
+  const copy = doc.books?.[seat];
+  if (!copy) {
+    if (doc.sessionId && doc.seats[seat]?.clientId === doc.dealerClientId)
+      throw Error("keys");
+    return undefined;
+  }
+  const book = await openJson<Ledger>(
+    copy,
+    (await loadRoomKeyPair()).privateKey,
+  );
+  if (book.id !== doc.sessionId || !book.people.some((r) => r.seat === seat))
+    throw Error("keys");
+  return book;
+}
 export async function playerView(doc: RoomDoc, seat: number) {
   const own = await openOwnHole(doc, seat);
   if (own.length !== doc.public.players[seat].holeCount)
@@ -66,7 +90,9 @@ export async function playerView(doc: RoomDoc, seat: number) {
         (await loadRoomKeyPair()).privateKey,
       )
     : {};
-  return viewFromRoom(doc, seat, own, known);
+  const game = viewFromRoom(doc, seat, own, known);
+  game.ledger = await readBook(doc, seat);
+  return game;
 }
 
 export async function openOwnHole(
@@ -129,7 +155,24 @@ export async function packSealedRoom(
 ): Promise<RoomDoc> {
   const extras = await sealRoomExtras(state, seats, dealerClientId);
   extras.pending = pending;
-  return packRoom(state, seats, rev, extras);
+  const doc = packRoom(state, seats, rev, extras);
+  const book = state.ledger;
+  if (book) {
+    delete doc.public.ledger;
+    delete doc.public.history;
+    doc.sessionId = book.id;
+    doc.closing = !!book.ending;
+    doc.finished = !!book.ended;
+    const books: Record<string, SealedBlob> = {};
+    await Promise.all(
+      Object.entries(seats).map(async ([id, claim]) => {
+        if (claim.publicKey && book.people.some((r) => r.seat === Number(id)))
+          books[id] = await sealJson(book, claim.publicKey);
+      }),
+    );
+    doc.books = books;
+  }
+  return doc;
 }
 
 export function bundleFromState(state: GameState): DealerBundle {
@@ -181,6 +224,7 @@ export async function dealerAdvance(
   doc: RoomDoc,
   clientId: string,
   now = Date.now(),
+  hostCommand?: "finish" | "return" | number,
 ): Promise<{ doc: RoomDoc; state: GameState } | null> {
   const dealerId = doc.dealerClientId ?? doc.seats["0"]?.clientId ?? clientId;
   if (dealerId !== clientId) return null;
@@ -189,13 +233,84 @@ export async function dealerAdvance(
   if (!bundle || dealerSeat < 0) throw new Error("keys");
   let state = viewFromRoom(doc, dealerSeat, [], bundle?.hands ?? {});
   state = applyDealerBundle(state, bundle);
-  const occupied = occupiedSeats(doc.seats);
+  state.ledger = await readBook(doc, dealerSeat);
+  if (state.ledger?.ended) return null;
+  const seats = structuredClone(doc.seats);
+  const occupied = occupiedSeats(seats);
+  if (seats[dealerSeat].retired) {
+    if (hostCommand === "return") {
+      delete seats[dealerSeat].retired;
+      state.players[dealerSeat].stack = 5000;
+    } else occupied.delete(dealerSeat);
+  }
+  const oldCount = state.ledger?.people.length;
+  const legacy = !state.ledger && state.handNo > 0;
+  enroll(state, now, seats, legacy);
+  if (
+    legacy &&
+    (state.casino
+      ? state.casino.phase === "settled"
+      : state.street === "showdown")
+  )
+    state.ledger!.last = state.handNo;
+  let changed =
+    oldCount !== state.ledger!.people.length ||
+    !!doc.pending ||
+    hostCommand !== undefined;
+  if (typeof hostCommand === "number" && [3, 5, 8, 12].includes(hostCommand))
+    state.dealSeconds = hostCommand;
+  if (hostCommand === "finish") requestExit(state, dealerSeat, true, now);
+  const pending = doc.pending;
+  if (
+    pending?.kind === "leave" &&
+    occupied.has(pending.seat) &&
+    pending.participant === current(state.ledger, pending.seat)?.id
+  )
+    requestExit(state, pending.seat, false, now);
   state = prepareOnlineState(state, occupied);
-
+  async function publish(next: GameState) {
+    record(next, now);
+    const ledger = next.ledger!;
+    const receipts = { ...doc.receipts };
+    if (!ledger.ended)
+      for (const r of ledger.people) {
+        const claim = seats[r.seat];
+        if (
+          !r.left ||
+          !claim ||
+          current(ledger, r.seat) ||
+          claim.retired ||
+          receipts[r.id]
+        )
+          continue;
+        if (claim.publicKey)
+          receipts[r.id] = await sealJson(ledger, claim.publicKey);
+        if (r.seat === dealerSeat) claim.retired = true;
+        else delete seats[r.seat];
+        next.players[r.seat].stack = 5000;
+        next.players[r.seat].sittingOut = true;
+      }
+    if (ledger.recent.length > 24) {
+      try {
+        await archive(ledger, seats);
+      } catch {
+        /* Keep the complete tail if the deployment disallows separate pages. */
+      }
+    }
+    const packed = await packSealedRoom(next, seats, doc.rev + 1, dealerId);
+    packed.receipts = receipts;
+    packed.chat = doc.chat;
+    return { doc: packed, state: next };
+  }
+  if (state.ledger?.ended) return publish(state);
   if (state.casino) {
     const action = doc.pending;
     const next =
-      action?.kind === "casino" && occupied.has(action.seat)
+      action?.kind === "casino" &&
+      occupied.has(action.seat) &&
+      !current(state.ledger, action.seat)?.left &&
+      (action.move.type !== "bet" ||
+        (!state.ledger?.ending && !current(state.ledger, action.seat)?.leaving))
         ? casinoAction(
             state,
             action.seat,
@@ -203,12 +318,14 @@ export async function dealerAdvance(
             action.serial,
             action.submitted ?? now,
           )
-        : casinoTick(state, now);
-    if (!action && next === state && !seatingOutOfDate(doc, occupied))
+        : changed
+          ? state
+          : casinoTick(state, now);
+    if (action?.kind === "casino" && action.move.type === "refill")
+      rebuy(next, action.seat, state.players[action.seat].stack, now);
+    if (!changed && next === state && !seatingOutOfDate(doc, occupied))
       return null;
-    const packed = await packSealedRoom(next, doc.seats, doc.rev + 1, dealerId);
-    packed.chat = doc.chat;
-    return { doc: packed, state: next };
+    return publish(next);
   }
   const connected = new Set(
     [...occupied].filter(
@@ -218,7 +335,7 @@ export async function dealerAdvance(
         now - doc.seats[i].seen! < 25000,
     ),
   );
-  let changed = false;
+
   if (doc.pending) {
     if (!occupied.has(doc.pending.seat)) throw new Error("conflict");
     if (doc.pending.kind === "pause" && doc.pending.seat === dealerSeat) {
@@ -230,7 +347,9 @@ export async function dealerAdvance(
       else away.delete(doc.pending.seat);
       state.away = [...away];
     } else if (doc.pending.kind === "buyBack") {
+      const previous = state.players[doc.pending.seat].stack;
       state = buyBack(state, doc.pending.seat);
+      rebuy(state, doc.pending.seat, previous, now);
     } else if (doc.pending.kind === "action") {
       state = applyAction(state, doc.pending.seat, doc.pending.action);
     }
@@ -282,8 +401,16 @@ export async function dealerAdvance(
       if (!p.hole.length && state.away?.includes(p.id)) p.sittingOut = true;
   }
   if (state.street === "showdown") {
+    record(state, now);
+    if (state.ledger?.ended) return publish(state);
+    for (const id of connected)
+      if (!current(state.ledger, id)) connected.delete(id);
     const ready = prepareOnlineState(state, connected);
-    const next = advancePoker(ready, now, false);
+    const next = advancePoker(
+      ready,
+      doc.pending ? Math.min(now, (ready.deadline ?? Infinity) - 1) : now,
+      false,
+    );
     if (
       next !== ready ||
       ready.players.some(
@@ -295,8 +422,5 @@ export async function dealerAdvance(
     }
   }
   if (!changed) return null;
-  const rev = (doc.rev ?? 0) + 1;
-  const packed = await packSealedRoom(state, doc.seats, rev, dealerId, null);
-  packed.chat = doc.chat;
-  return { doc: packed, state };
+  return publish(state);
 }

@@ -1,9 +1,14 @@
+import { usePrefs } from "./ThemeProvider";
+import { enroll, current as member, type Ledger } from "@/lib/ledger";
+import { openJson } from "@/lib/roomSeal";
+import { saveHistory } from "@/lib/history";
 import { useEffect, useRef, useState } from "react";
 import { makeRoomCode } from "@/lib/room";
 import { createTable } from "@/lib/rounds";
 import { type GameState } from "@/lib/game";
 import {
   claimSeat,
+  viewFromRoom,
   fetchRoom,
   withPending,
   writeRoom,
@@ -23,6 +28,9 @@ type Session = {
   id: string;
   game: GameState;
   pending: boolean;
+  me?: string;
+  seen: Record<string, number>;
+  detached?: boolean;
 };
 export type RoomError = "missing" | "full" | "offline" | "conflict" | "keys";
 function message(error: unknown): RoomError {
@@ -37,7 +45,26 @@ function message(error: unknown): RoomError {
   return "offline";
 }
 
+const heartbeats = (doc: Snapshot["doc"]) =>
+  Object.fromEntries(
+    Object.entries(doc.seats).map(([key, c]) => [key, c.seen ?? Date.now()]),
+  );
+async function exitSnapshot(doc: Snapshot["doc"], me: string) {
+  const copy = doc.receipts?.[me];
+  if (!copy) return;
+  const ledger = await openJson<Ledger>(
+    copy,
+    (await loadRoomKeyPair()).privateKey,
+  );
+  const row = ledger.people.find((r) => r.id === me);
+  if (!row?.left || ledger.id !== doc.sessionId) throw Error("keys");
+  saveHistory({ me, ledger, at: row.left, paused: false, pending: false });
+  return ledger;
+}
 export function useRoom() {
+  const { p } = usePrefs();
+  const profile = { nickname: p.nickname, avatar: p.avatar };
+
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState<RoomError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,16 +90,44 @@ export function useRoom() {
       let seat = 0;
       if (!requested) {
         const initial = createTable(variant, true, mix);
-        const doc = await packSealedRoom(
-          initial,
-          { "0": { clientId: id, publicKey } },
-          1,
-          id,
-        );
+        initial.dealSeconds = p.delay;
+        const claims = { 0: { clientId: id, publicKey, ...profile } };
+        enroll(initial, initial.startedAt, claims);
+        const doc = await packSealedRoom(initial, claims, 1, id);
         await writeRoom(code, doc, "null_etag");
       } else {
         for (let attempt = 0; ; attempt++) {
           const { doc, etag } = await fetchRoom(code);
+          const previous = localStorage.getItem("pk.member." + code);
+          if (
+            previous &&
+            doc.receipts?.[previous] &&
+            doc.seats[0]?.clientId !== id
+          ) {
+            const ledger = await exitSnapshot(doc, previous);
+            if (ledger) {
+              const seat = ledger.people.find((r) => r.id === previous)!.seat;
+              const game = viewFromRoom(doc, seat);
+              game.ledger = ledger;
+              setSession({
+                code,
+                seat,
+                id,
+                me: previous,
+                game,
+                seen: {},
+                messages: [],
+                pending: false,
+                detached: true,
+              });
+              return true;
+            }
+          }
+          if (
+            (doc.finished || doc.closing) &&
+            !Object.values(doc.seats).some((c) => c.clientId === id)
+          )
+            throw Error("missing");
           const claimed = claimSeat(doc.seats, id, publicKey);
           seat = claimed.seat;
           if (seat < 0) throw new Error("full");
@@ -84,6 +139,7 @@ export function useRoom() {
             const seats = {
               ...claimed.seats,
               [seat]: {
+                ...profile,
                 ...claimed.seats[seat],
                 seen: { ".sv": "timestamp" } as unknown as number,
               },
@@ -99,7 +155,16 @@ export function useRoom() {
       const game = await playerView(current.doc, seat);
       messages.current = await readChat(current.doc, seat);
       snapshot.current = current;
+      localStorage.setItem("pk.resume", code);
+      const me =
+        member(game.ledger, seat)?.id ??
+        (current.doc.finished || current.doc.seats[seat]?.retired
+          ? game.ledger?.people.findLast((r) => r.seat === seat)?.id
+          : undefined);
+      if (me) localStorage.setItem("pk.member." + code, me);
       setSession({
+        me,
+        seen: heartbeats(current.doc),
         messages: messages.current,
         code,
         id,
@@ -117,7 +182,9 @@ export function useRoom() {
     }
   }
 
+  const detached = session?.detached;
   useEffect(() => {
+    if (detached) return;
     if (!code || !id || seat === undefined) return;
     let stopped = false,
       timer = 0,
@@ -135,7 +202,25 @@ export function useRoom() {
         const next = await fetchRoom(room);
         if (stopped || locked.current || before !== snapshot.current) return;
         const { doc, etag } = next;
-        if (doc.seats[index]?.clientId !== client) throw new Error("keys");
+        if (doc.seats[index]?.clientId !== client) {
+          const me = localStorage.getItem("pk.member." + room);
+          const ledger = me && (await exitSnapshot(doc, me));
+          if (!ledger) throw Error("keys");
+          if (stopped) return;
+          stopped = true;
+          snapshot.current = null;
+          setSession(
+            (s) =>
+              s && {
+                ...s,
+                me: me!,
+                game: { ...s.game, ledger },
+                pending: false,
+                detached: true,
+              },
+          );
+          return;
+        }
         if (before && doc.rev < before.doc.rev) throw new Error("conflict");
         if (before?.etag !== etag) {
           const game = await playerView(doc, index);
@@ -143,7 +228,13 @@ export function useRoom() {
           if (stopped || locked.current || before !== snapshot.current) return;
           snapshot.current = next;
           messages.current = chat;
+          const me =
+            member(game.ledger, index)?.id ??
+            game.ledger?.people.findLast((r) => r.seat === index)?.id;
+          if (me) localStorage.setItem("pk.member." + room, me);
           setSession({
+            me,
+            seen: heartbeats(doc),
             messages: chat,
             code: room,
             id: client,
@@ -154,6 +245,10 @@ export function useRoom() {
         }
         setError(null);
         const now = Date.now() + clockOffset;
+        if (doc.finished) {
+          stopped = true;
+          return;
+        }
         const host = (doc.dealerClientId ?? doc.seats[0]?.clientId) === client;
         // Firebase resolves the timestamp in the conditional PUT response. Measure
         // clock skew once per heartbeat, including after a reconnect.
@@ -218,11 +313,19 @@ export function useRoom() {
       clearTimeout(timer);
       window.removeEventListener("online", run);
     };
-  }, [code, id, seat]);
+  }, [code, id, seat, detached]);
 
   async function submit(action: PendingAction) {
     const base = snapshot.current;
-    if (!code || !base || base.doc.pending || locked.current) return;
+    if (
+      !code ||
+      !base ||
+      base.doc.pending ||
+      locked.current ||
+      action.seat !== seat ||
+      base.doc.seats[seat]?.clientId !== id
+    )
+      return;
     locked.current = true;
     setBusy(true);
     setError(null);
@@ -276,6 +379,35 @@ export function useRoom() {
       wake.current();
     }
   }
+  async function hostCommand(command: "finish" | "return" | number) {
+    const base = snapshot.current;
+    if (
+      !base ||
+      !id ||
+      !code ||
+      seat !== 0 ||
+      locked.current ||
+      base.doc.pending
+    )
+      return;
+    locked.current = true;
+    setBusy(true);
+    try {
+      const advanced = await dealerAdvance(
+        base.doc,
+        id,
+        Date.now() + offset,
+        command,
+      );
+      if (advanced) await writeRoom(code, advanced.doc, base.etag);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      locked.current = false;
+      setBusy(false);
+      wake.current();
+    }
+  }
   async function send(text: string) {
     if (!code || seat === undefined || !id) return false;
     const key = crypto.randomUUID();
@@ -295,6 +427,21 @@ export function useRoom() {
   }
   function leave() {
     if (locked.current) return;
+    const base = snapshot.current;
+    if (
+      base &&
+      code &&
+      seat !== undefined &&
+      base.doc.seats[seat]?.clientId === id &&
+      !base.doc.finished
+    ) {
+      const { doc, etag } = base;
+      const seats = { ...doc.seats, [seat]: { ...doc.seats[seat], seen: 0 } };
+      void writeRoom(code, { ...doc, seats, rev: doc.rev + 1 }, etag).catch(
+        () => {},
+      );
+    }
+    if (session?.detached) localStorage.removeItem("pk.member." + session.code);
     snapshot.current = null;
     setSession(null);
     setError(null);
@@ -308,6 +455,7 @@ export function useRoom() {
     enter,
     leave,
     submit,
+    hostCommand,
     send,
     clearError: () => setError(null),
   };

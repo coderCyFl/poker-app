@@ -44,14 +44,17 @@ function choose(cards:Card[],count:number):Card[][]{
  }
  return sets;
 }
-export function bestHigh(variant:Variant,hole:Card[],board:Card[]){
+export function winningFive(variant:Variant,hole:Card[],board:Card[]){
  const hands=variant==="omaha"?choose(hole,2).flatMap(pair=>choose(board,3).map(triple=>[...pair,...triple])):choose([...hole,...board],5);
- let key:number[]=[];
+ let best:Card[]=[],key:number[]=[];
  for(const hand of hands){
   const candidate=highKey(hand);
-  if(!key.length||compareKeys(candidate,key)>0)key=candidate;
+  if(!key.length||compareKeys(candidate,key)>0){key=candidate;best=hand}
  }
- return key;
+ return {key,best};
+}
+export function bestHigh(variant:Variant,hole:Card[],board:Card[]){
+ return winningFive(variant,hole,board).key;
 }
 export function highLabel(key:number[],zh:boolean){
  return categories[key[0]]?.[zh?1:0]??"";

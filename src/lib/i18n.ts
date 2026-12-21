@@ -68,7 +68,7 @@ const en = {
     "Six decks. Beat the dealer without exceeding 21. Aces count as 1 or 11. Dealer stands on soft 17. Original blackjack pays 3:2, other wins 1:1. Ties push. Insurance costs half your stake against an ace and pays 2:1 on dealer blackjack. Double on any first two cards, including after a split. Split equal values up to four hands. Split aces get one card each. Split 21 pays even money. Timeouts decline insurance or stand.",
   baccaratGuide:
     "Eight decks. Bet on Player (1:1), Banker (0.95:1 after commission) or Tie (8:1). Tens and faces count zero, aces one. Only the last digit counts. Closest to nine wins. Natural 8 or 9 ends the draw. Player draws on 0–5. Banker follows the third-card table. On ties both main bets are returned. Each dot records a result. Big Road groups streaks and marks ties in green.",
-  app: "Chin’s Poker App",
+  app: "P.K",
   categories: "Game categories",
   allGames: "All",
   holdem: "Hold’em",
@@ -286,7 +286,7 @@ const zh: typeof en = {
     "六副牌，點數高於莊家且不超過 21 即勝。A 計 1 或 11 點。莊家軟 17 停牌。天生二十一點賠 3:2，普通勝出賠 1:1，和局退回本金。莊家明牌是 A 時可付半注買保險，莊家天生二十一點賠 2:1。首兩張牌可加倍，包括分牌後。相同點數可分至最多四手，分 A 後每手只補一張，分牌後 21 點賠 1:1。逾時自動放棄保險或停牌。",
   baccaratGuide:
     "八副牌，可押閒家（1:1）、莊家（扣佣後 0.95:1）或和局（8:1）。十及人頭牌計零點，A 計一點。總和只計個位，最接近九點勝。天生八或九點即停牌。閒家零至五點補牌，莊家按第三張牌規則補牌。和局退回莊閒本金。珠盤路每格記錄一局，大路按連勝排列，綠色代表和局。",
-  app: "撲克牌室",
+  app: "P.K",
   categories: "遊戲分類",
   allGames: "全部",
   holdem: "德州",

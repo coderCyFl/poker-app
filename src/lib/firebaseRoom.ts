@@ -10,6 +10,9 @@ export type SyncStatus =
 
 export type SeatClaim = {
   seen?: number;
+  nickname?: string;
+  avatar?: number;
+  retired?: boolean;
   clientId: string;
   publicKey?: JsonWebKey;
 };
@@ -24,6 +27,7 @@ export type PendingAction =
     }
   | { kind: "action"; seat: number; action: HeroAction }
   | { kind: "pause" | "away"; seat: number; value: boolean }
+  | { kind: "leave"; seat: number; participant: string }
   | { kind: "buyBack"; seat: number };
 
 export type RoomPublic = RoundInfo & {
@@ -55,6 +59,11 @@ export type ChatEntry = {
   copies: Record<string, SealedBlob>;
 };
 export type RoomDoc = {
+  receipts?: Record<string, SealedBlob>;
+  books?: Record<string, SealedBlob>;
+  sessionId?: string;
+  closing?: boolean;
+  finished?: boolean;
   chat?: ChatEntry[];
   rev: number;
   seats: Record<string, SeatClaim>;
@@ -135,6 +144,11 @@ export function normalizeRoomDoc(raw: unknown): RoomDoc | null {
   );
   return {
     rev: typeof doc.rev === "number" ? doc.rev : 0,
+    receipts: doc.receipts,
+    books: normalizeBlobMap(doc.books),
+    sessionId: doc.sessionId,
+    closing: doc.closing,
+    finished: doc.finished,
     chat: asArray<ChatEntry>(doc.chat)
       .slice(-25)
       .map(({ id, seat, copies }) => ({
@@ -183,6 +197,7 @@ export function normalizeRoomDoc(raw: unknown): RoomDoc | null {
 
 function roundInfo(s: RoundInfo): RoundInfo {
   return {
+    dealSeconds: s.dealSeconds,
     casino: normalizeCasino(s.casino),
     mix: s.mix,
     history: s.history,

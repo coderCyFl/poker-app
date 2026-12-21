@@ -22,7 +22,7 @@ export function advancePoker(
   ) {
     return state.deadline ? { ...state, deadline: undefined } : state;
   }
-  if (!state.deadline) return { ...state, deadline: now + 5000 };
+  if (!state.deadline) return { ...state, deadline: now + (state.dealSeconds??5)*1000 };
   if (now < state.deadline) return state;
   const m = state.mix;
   const variant = m && m.hand === m.limit ? m.next : state.variant;
@@ -34,7 +34,7 @@ export function advancePoker(
     { ...state, history, variant, mix: m && rotate(m, eligible.length, rng) },
     rng,
   );
-  if (next.street === "showdown") next.deadline = now + 5000;
+  if (next.street === "showdown") next.deadline = now + (state.dealSeconds??5)*1000;
   return next;
 }
 

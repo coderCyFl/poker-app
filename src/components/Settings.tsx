@@ -57,6 +57,7 @@ export function Settings({
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
   const stacks = g.players.filter((p) => !p.sittingOut).map((p) => p.stack);
+  if (!stacks.length) stacks.push(0);
   const stud = g.variant === "stud";
   return (
     <div className="settings">
@@ -92,29 +93,6 @@ export function Settings({
         <dt>{w.maxStack}</dt>
         <dd>{formatBB(Math.max(...stacks))}</dd>
       </dl>
-      {g.history?.length ? (
-        <details>
-          <summary>{w.history}</summary>
-          {g.history
-            .slice()
-            .reverse()
-            .map((h) => (
-              <p key={h.hand}>
-                #{h.hand} {gameName(w, h.variant)} ·{" "}
-                {h.awards
-                  .map(
-                    (a) =>
-                      (a.seat === g.players.find((p) => p.isHero)?.id
-                        ? w.you
-                        : w.player + " " + (a.seat + 1)) +
-                      " +" +
-                      a.amount,
-                  )
-                  .join(", ")}
-              </p>
-            ))}
-        </details>
-      ) : null}
       {!g.casino && (
         <>
           <Guide w={w} v={g.variant} />

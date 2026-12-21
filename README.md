@@ -1,4 +1,4 @@
-# Chin’s Poker App
+# P.K
 
 English and Traditional Chinese play-chip tables, built with Next.js static export. Nothing in the app handles cash or redeemable balances.
 
@@ -39,3 +39,15 @@ Bead Plate records every result down six rows. Big Road groups runs, moves right
 Only the original host processes queued moves, settles and deals. Keep the host tab active. Closing it suspends processing until it returns. The room holds one deadline and clients estimate clock offset using Firebase server timestamps. Polling and background tab throttling may delay updates. After 25 seconds without a guest heartbeat the host skips that seat on the next deal. A disconnected poker actor folds on a betting turn or stands pat on a draw. Existing casino wagers still settle. Returning players retain their seats. The host bundle encrypts the remaining shoe and dealer hole card. Blackjack player cards are face up. Poker private hands and chat continue to use per-seat encryption.
 
 Conditional writes protect against racing updates in normal clients. The room trusts the host browser and existing Firebase access rules. This is a friends-only play-chip model without a server-side referee or host migration.
+
+## P.K Orbit
+
+Each browser stores its own appearance, sound, animation and play-speed preferences. The initial deal delay is five seconds. Hosts can select 3, 5, 8 or 12 seconds for subsequent settlements. The game remains a static site. Safe-area insets, viewport height, short-screen side controls and viewport segments adapt the same session when a device resizes. Web browsers cannot directly read native UIKit hinge or camera APIs.
+
+### Results and retention
+
+The host writes the settled balances, hand number, withdrawals and next deadline together using the existing room ETag. Session and participant UUIDs distinguish visits, even with repeated nicknames or seat numbers. Each session and hand number pair identifies one settlement. The ledger starts at actual stacks, including posted chips on an open hand. Older rooms start a marked incomplete ledger at the first known balance. Net equals settled stack plus withdrawals minus starting stack and all refills. During an open hand, no wager is booked as a loss. Poker uses the engine's final stacks, including side pots and unmatched returns. House games use the exact opposite of all participant changes for the house. Ten-chip blackjack and twenty-chip baccarat increments allow exact integer payouts and commissions without rounding.
+
+Results, individual receipts and older history pages use the existing per-seat encryption. The live table keeps up to 24 recent hands and publishes a random page reference only after writing the encrypted previous 20 under a separate `/rooms/pk-{uuid}` object. Reads request just the participant's copy. A newly seated player cannot open archives made before that player joined. If rules block those objects the table keeps the tail in the encrypted room instead. Do not enable collection listing. Keep the trusted-host and invite-code restrictions above. Existing room claims are browser-based, not server-authenticated accounts.
+
+History on this device stores results only, in pages of 20, until cleared or browser storage is exhausted or removed. Clearing it leaves the shared room, keys and preferences intact. Shared entries have the database's retention lifetime. A former participant gets the exit snapshot, including a pending receipt recovered by reopening the room on the original browser. A host who cashes out can keep the dealer tab open or resume to host again. Closing that tab pauses the room until the host returns. Refreshing solo play preserves the recorded results, but does not restore an unfinished private deal.
