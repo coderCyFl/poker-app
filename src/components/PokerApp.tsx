@@ -6,35 +6,48 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { casinoAction, casinoTick } from "@/lib/casino";
+import { CasinoTable } from "./CasinoTable";
+import { defaultMix, type Mode } from "@/lib/mixed";
+import { advancePoker, createTable } from "@/lib/rounds";
 import { chooseBotAction } from "@/lib/bots";
 import {
   applyAction,
   buyBack,
   canRaise,
-  createInitialState,
   displayHand,
   formatBB,
   formatChips as chips,
-  maxRaiseTo,currentLabel,
+  maxRaiseTo,
+  currentLabel,
   minRaiseTo,
   potTotal,
-  startHand,
   toCallAmount,
   type GameState,
   type HeroAction,
 } from "@/lib/game";
-import { gameName,strings, type Lang, type Words } from "@/lib/i18n";
+import { gameName, strings, type Lang, type Words } from "@/lib/i18n";
 import { normalizeRoomCode, roomLink } from "@/lib/room";
 import { cardId } from "@/lib/cards";
 import { PlayingCard, Crest, Portrait } from "./PlayingCard";
 import { RoomChat } from "./RoomChat";
-import {variants,upcards,type Variant} from "@/lib/variants";
-import {Settings,Guide} from "./Settings";
+import { variants, upcards } from "@/lib/variants";
+import { Settings, Guide, MixEditor } from "./Settings";
 import type { ChatMessage } from "@/lib/roomChat";
-import { Lobby,AceOfSpades } from "./Lobby";
+import { Lobby, AceOfSpades } from "./Lobby";
 import { useRoom } from "./useRoom";
 
-type Panel = "settings"|"room"| "chat" | "rules" | "join" | "invite" | "exit" | "raise";
+type Panel =
+  | "mix"
+  | "guide"
+  | "settings"
+  | "room"
+  | "chat"
+  | "rules"
+  | "join"
+  | "invite"
+  | "exit"
+  | "raise";
 function Modal({
   title,
   children,
@@ -89,8 +102,11 @@ function Bet({
   w: Words;
   place: (a: HeroAction) => void;
 }) {
-  const max = maxRaiseTo(game,seat),
-    maxName=max===game.players[seat].bet+game.players[seat].stack?w.all:w.potMax,
+  const max = maxRaiseTo(game, seat),
+    maxName =
+      max === game.players[seat].bet + game.players[seat].stack
+        ? w.all
+        : w.potMax,
     min = Math.min(max, minRaiseTo(game));
   const [amount, setAmount] = useState(String(min));
   const value = Number(amount),
@@ -193,23 +209,69 @@ export function PokerApp() {
   const [chosenPanel, setPanel] = useState<Panel | null>();
   const [editedCode, setDraft] = useState<string>();
   const draft = editedCode ?? code;
-  const [selectedGame,selectGame]=useState<Variant>("holdem");
-  const [localChat,setChat]=useState<ChatMessage[]>([]);
+  const [selectedGame, selectGame] = useState<Mode>("holdem");
+  const [mix, updateMix] = useState(defaultMix);
+  const [localChat, setChat] = useState<ChatMessage[]>([]);
   const room = useRoom(),
     { session, busy, error } = room;
   const w = strings[lang],
     game = session?.game ?? solo,
     seat = session?.seat ?? 0;
-  const messages=session?.messages??localChat;
-  const change=(l:Lang)=>{setLang(l);localStorage.setItem("river-lang",l);if(!session)room.clearError()};
+  const mode = game?.casino?.kind ?? (game?.mix ? "mixed" : game?.variant);
+  const startSolo = (v: Mode) => {
+    room.leave();
+    setChat([]);
+    setSolo(createTable(v, false, mix));
+    setPanel(null);
+  };
+  const casinoSeconds = useCountdown(
+    game?.casino ? game.deadline : undefined,
+    session ? room.offset : 0,
+  );
+  const [speed, setSpeed] = useState<"fast" | "normal" | "slow">("normal");
+  const [sound, setSound] = useState(false);
+  const audio = useRef<AudioContext | null>(null);
+  const cue = game?.casino
+    ? game.casino.phase + game.casino.serial
+    : game && [game.handNo, game.street, game.toAct].join("-");
+  const paid = game?.casino
+    ? game.casino.phase === "settled"
+    : !!game?.winners.length;
+  useEffect(() => {
+    const ctx = audio.current;
+    if (!sound || !ctx || !cue) return;
+    const tone = ctx.createOscillator(),
+      volume = ctx.createGain();
+    tone.frequency.value = paid ? 880 : 440;
+    volume.gain.setValueAtTime(0.04, ctx.currentTime);
+    volume.gain.exponentialRampToValueAtTime(
+      0.0001,
+      ctx.currentTime + (paid ? 0.35 : 0.09),
+    );
+    tone.connect(volume).connect(ctx.destination);
+    tone.start();
+    tone.stop(ctx.currentTime + 0.4);
+  }, [cue, paid, sound]);
+  useEffect(
+    () => () => {
+      void audio.current?.close();
+    },
+    [],
+  );
+  const messages = session?.messages ?? localChat;
+  const change = (l: Lang) => {
+    setLang(l);
+    localStorage.setItem("river-lang", l);
+    if (!session) room.clearError();
+  };
   const panel =
     chosenPanel === undefined ? (!game && code ? "join" : null) : chosenPanel;
   useEffect(() => {
     document.documentElement.lang = lang === "zh" ? "zh-Hant" : "en";
-    document.title = game?w.app+" · "+gameName(w,game.variant):w.app;
-  }, [lang, w,game]);
+    document.title = game ? w.app + " · " + gameName(w, mode!) : w.app;
+  }, [lang, w, game, mode]);
   useEffect(() => {
-    if (!solo || solo.toAct === null || solo.toAct === 0) return;
+    if (!solo || solo.casino || solo.toAct === null || solo.toAct === 0) return;
     const actor = solo.toAct;
     const timer = setTimeout(
       () =>
@@ -218,17 +280,45 @@ export function PokerApp() {
             ? applyAction(solo, actor, chooseBotAction(solo, actor))
             : prev,
         ),
-      770,
+      speed === "normal" ? 770 : speed === "fast" ? 350 : 1200,
+    );
+    return () => clearTimeout(timer);
+  }, [solo, speed]);
+  useEffect(() => {
+    if (solo?.casino) {
+      const timer = setTimeout(
+        () => {
+          const next = casinoTick(solo, Math.max(solo.deadline!, Date.now()));
+          setSolo((prev) => (prev === solo ? next : prev));
+        },
+        Math.max(0, solo.deadline! - Date.now()),
+      );
+      return () => clearTimeout(timer);
+    }
+    if (!solo || solo.street !== "showdown") return;
+    const timer = setTimeout(
+      () => {
+        const next = advancePoker(
+          solo,
+          Math.max(solo.deadline ?? 0, Date.now()),
+          true,
+        );
+        setSolo((prev) => (prev === solo ? next : prev));
+      },
+      Math.max(0, (solo.deadline ?? 0) - Date.now()),
     );
     return () => clearTimeout(timer);
   }, [solo]);
   const close = () => {
-    if(busy)return;
-    if(!session)room.clearError();
+    if (busy) return;
+    if (!session) room.clearError();
     setPanel(null);
   };
   const enter = async (code?: string) => {
-    if (await room.enter(code,selectedGame)){setSolo(null);setPanel(code ? null : "invite")}
+    if (await room.enter(code, selectedGame, mix)) {
+      setSolo(null);
+      setPanel(code ? null : "invite");
+    }
   };
   const hero = game?.players[seat];
   const act = (a: HeroAction) => {
@@ -238,8 +328,19 @@ export function PokerApp() {
   };
   const next = (rebuy: boolean) => {
     if (session)
-      void room.submit({ kind: rebuy ? "buyBack" : "nextHand", seat });
-    else if (solo) setSolo(rebuy ? buyBack(solo, seat) : startHand(solo));
+      void room.submit(
+        rebuy
+          ? { kind: "buyBack", seat }
+          : seat === 0
+            ? { kind: "pause", seat, value: !game?.paused }
+            : { kind: "away", seat, value: !game?.away?.includes(seat) },
+      );
+    else if (solo)
+      setSolo(
+        rebuy
+          ? buyBack(solo, seat)
+          : { ...solo, paused: !solo.paused, deadline: undefined },
+      );
   };
   const err = error ? (
     <div className="error" role="alert">
@@ -247,42 +348,81 @@ export function PokerApp() {
     </div>
   ) : null;
   return (
-    <main className={game ? "playing" : "lobby"}>
+    <main
+      data-speed={speed}
+      className={game ? (game.mix ? "playing mixed" : "playing") : "lobby"}
+    >
       <header>
         {game ? (
-          <button className="quiet" aria-label={w.home} onClick={() => setPanel("exit")}>
-            <span aria-hidden>←</span> <span className="back-label">{w.home}</span>
+          <button
+            className="quiet"
+            aria-label={w.home}
+            onClick={() => setPanel("exit")}
+          >
+            <span aria-hidden>←</span>{" "}
+            <span className="back-label">{w.home}</span>
           </button>
         ) : (
           <div className="brand">
-            <AceOfSpades/>{w.app}
+            <AceOfSpades />
+            {w.app}
           </div>
         )}
         {game && (
           <div className="title">
-{gameName(w,game.variant)}
- <small>{session?(error&&error!=="conflict"?w.lost:w.connected)+" · "+session.code:w.solo}</small>
- </div>)}
- <nav>
- {game ? (<><button className="room-entry" onClick={()=>{selectGame(game.variant);setPanel(session?"invite":"room")}}>{w.roomTitle}</button>
-             <button
-              className="chat-button"
-              aria-label={w.chat}
-              onClick={() => setPanel("chat")}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="23"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                aria-hidden
+            {gameName(w, game.casino?.kind ?? game.variant)}
+            {game.mix && (
+              <span className="mix-status">
+                {w.mixed} · {game.mix.hand} / {game.mix.limit} · {w.upNext} →{" "}
+                {gameName(w, game.mix.next)}
+              </span>
+            )}
+            <small>
+              {session
+                ? (error && error !== "conflict" ? w.lost : w.connected) +
+                  " · " +
+                  session.code
+                : w.solo}
+            </small>
+          </div>
+        )}
+        <nav>
+          {game ? (
+            <>
+              <button
+                className="room-entry"
+                onClick={() => {
+                  selectGame(mode!);
+                  if (game.mix) updateMix(game.mix);
+                  setPanel(session ? "invite" : "room");
+                }}
               >
-                <path d="M3 5Q3 3 6 3H18Q21 3 21 6V14Q21 17 18 17H10L4 21V17Q2 16 2 14Z" />
-                <path d="M6 10H8M11 10H13M16 10H18" />
-              </svg>
-</button>
- <button aria-label={w.settings} onClick={()=>setPanel("settings")}>⋯</button></>
+                {w.roomTitle}
+              </button>
+              <button
+                className="chat-button"
+                aria-label={w.chat}
+                onClick={() => setPanel("chat")}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="23"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  aria-hidden
+                >
+                  <path d="M3 5Q3 3 6 3H18Q21 3 21 6V14Q21 17 18 17H10L4 21V17Q2 16 2 14Z" />
+                  <path d="M6 10H8M11 10H13M16 10H18" />
+                </svg>
+              </button>
+              <button
+                aria-label={w.settings}
+                onClick={() => setPanel("settings")}
+              >
+                ⋯
+              </button>
+            </>
           ) : (
             <button
               className="help"
@@ -303,7 +443,14 @@ export function PokerApp() {
               <span>{w.rules}</span>
             </button>
           )}
-{!game&&<button onClick={()=>change(lang==="zh"?"en":"zh")} aria-label={w.language}>{w.change}</button>}
+          {!game && (
+            <button
+              onClick={() => change(lang === "zh" ? "en" : "zh")}
+              aria-label={w.language}
+            >
+              {w.change}
+            </button>
+          )}
         </nav>
       </header>
       {!game ? (
@@ -311,18 +458,55 @@ export function PokerApp() {
           w={w}
           busy={busy}
           solo={(v) => {
-            room.leave();
-            setChat([]);setSolo(createInitialState(v));
+            selectGame(v);
+            if (v === "mixed") setPanel("mix");
+            else startSolo(v);
           }}
-          create={v=>{selectGame(v);setPanel("room")}}
+          rules={(v) => {
+            selectGame(v);
+            setPanel("guide");
+          }}
+          create={(v) => {
+            selectGame(v);
+            setPanel("room");
+          }}
           join={() => setPanel("join")}
         >
           {!panel && err}
         </Lobby>
+      ) : game.casino ? (
+        <CasinoTable
+          key={game.handNo}
+          g={game}
+          seat={seat}
+          w={w}
+          seconds={casinoSeconds}
+          blocked={
+            busy
+              ? w.sending
+              : error
+                ? w[error]
+                : session?.pending
+                  ? w.pending
+                  : ""
+          }
+          play={(move) => {
+            const serial = game.casino!.serial;
+            if (session)
+              void room.submit({ kind: "casino", move, seat, serial });
+            else
+              setSolo(
+                (prev) =>
+                  prev &&
+                  casinoAction(prev, seat, move, serial, Date.now(), true),
+              );
+          }}
+        />
       ) : (
         <Table
           key={(session?.code ?? "solo") + game.handNo}
           {...{ game, seat, w, lang, act, next }}
+          offset={session ? room.offset : 0}
           online={!!session}
           blocked={
             busy
@@ -334,26 +518,159 @@ export function PokerApp() {
                   : ""
           }
           raise={() => setPanel("raise")}
-          reset={() => setSolo(createInitialState(game.variant))}
+          reset={() => startSolo(mode!)}
           invite={() => setPanel("invite")}
         />
       )}
       {game && error === "conflict" && err}
-{game&&messages.length>0&&<div className="caption" role="status" key={messages.at(-1)!.id}>
-  <b>{messages.at(-1)!.seat===seat?w.you:w.player+" "+(messages.at(-1)!.seat+1)}</b> {messages.at(-1)!.text}</div>}
- {panel==="chat"&&game&&<Modal title={w.chat} w={w} close={close}>
- <RoomChat w={w} seat={seat} messages={messages} sent={close} send={session?room.send:async text=>{
- const item={id:crypto.randomUUID(),seat,text};setChat(previous=>[...previous,item].slice(-25));return true}}/>
- </Modal>}
- {panel==="settings"&&game&&<Modal title={w.settings} w={w} close={close}><Settings game={game} w={w} lang={lang} change={change}/></Modal>}
- {panel==="rules"&&<Modal title={w.rules} w={w} close={close}>{variants.map(v=><Guide key={v} v={v} w={w}/>)}<p>{w.scale}</p></Modal>}
- {panel==="room"&&!session&&<Modal pending={busy} title={w.roomTitle} w={w} close={close}>
- <p>{error?w.roomOffline:w.local}</p>
- <label>{w.game}<select value={selectedGame} disabled={busy} onChange={e=>selectGame(e.target.value as Variant)}>{variants.map(v=><option key={v} value={v}>{gameName(w,v)}</option>)}</select></label>
- <button className="primary" disabled={busy} onClick={()=>enter()}>{busy?w.sending:w.create}</button>
- <button disabled={busy} onClick={()=>{room.clearError();setPanel("join")}}>{w.join}</button>{err}
- </Modal>}
- {panel==="join"&&!session&&(
+      {game && messages.length > 0 && (
+        <div className="caption" role="status" key={messages.at(-1)!.id}>
+          <b>
+            {messages.at(-1)!.seat === seat
+              ? w.you
+              : w.player + " " + (messages.at(-1)!.seat + 1)}
+          </b>{" "}
+          {messages.at(-1)!.text}
+        </div>
+      )}
+      {panel === "chat" && game && (
+        <Modal title={w.chat} w={w} close={close}>
+          <RoomChat
+            w={w}
+            seat={seat}
+            messages={messages}
+            sent={close}
+            send={
+              session
+                ? room.send
+                : async (text) => {
+                    const item = { id: crypto.randomUUID(), seat, text };
+                    setChat((previous) => [...previous, item].slice(-25));
+                    return true;
+                  }
+            }
+          />
+        </Modal>
+      )}
+      {panel === "settings" && game && (
+        <Modal title={w.settings} w={w} close={close}>
+          <div className="preferences">
+            <button
+              aria-pressed={sound}
+              onClick={() => {
+                if (!sound) {
+                  audio.current ??= new AudioContext();
+                  void audio.current.resume();
+                }
+                setSound(!sound);
+              }}
+            >
+              {sound ? "♫ " + w.sound : w.sound + " · " + w.mute}
+            </button>
+            <p>{w.speed}</p>
+            <div className="presets">
+              {(["slow", "normal", "fast"] as const).map((s) => (
+                <button
+                  key={s}
+                  aria-pressed={speed === s}
+                  onClick={() => setSpeed(s)}
+                >
+                  {w[s]}
+                </button>
+              ))}
+            </div>
+          </div>
+          {!game.casino && (
+            <button
+              disabled={busy || session?.pending}
+              onClick={() => {
+                next(false);
+                close();
+              }}
+            >
+              {seat === 0
+                ? game.paused
+                  ? w.resume
+                  : w.pause
+                : game.away?.includes(seat)
+                  ? w.backIn
+                  : w.away}
+            </button>
+          )}
+          <Settings game={game} w={w} lang={lang} change={change} />
+        </Modal>
+      )}
+      {panel === "mix" && (
+        <Modal title={w.custom} close={close} w={w}>
+          <MixEditor w={w} mix={mix} update={updateMix} />
+          <button
+            className="primary"
+            disabled={mix.order.length < 2}
+            onClick={() => startSolo("mixed")}
+          >
+            {w.playNow}
+          </button>
+        </Modal>
+      )}
+      {panel === "guide" && (
+        <Modal title={w.rules} close={close} w={w}>
+          <Guide v={selectedGame} w={w} />
+        </Modal>
+      )}
+      {panel === "rules" && (
+        <Modal title={w.rules} w={w} close={close}>
+          {([...variants, "mixed", "blackjack", "baccarat"] as const).map(
+            (v) => (
+              <Guide key={v} v={v} w={w} />
+            ),
+          )}
+          <p>{w.scale}</p>
+        </Modal>
+      )}
+      {panel === "room" && !session && (
+        <Modal pending={busy} title={w.roomTitle} w={w} close={close}>
+          <p>{error ? w.roomOffline : w.local}</p>
+          <label>
+            {w.game}
+            <select
+              value={selectedGame}
+              disabled={busy}
+              onChange={(e) => selectGame(e.target.value as Mode)}
+            >
+              {([...variants, "mixed", "blackjack", "baccarat"] as const).map(
+                (v) => (
+                  <option key={v} value={v}>
+                    {gameName(w, v)}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          {selectedGame === "mixed" && (
+            <MixEditor w={w} mix={mix} update={updateMix} />
+          )}
+          <button
+            className="primary"
+            disabled={
+              busy || (selectedGame === "mixed" && mix.order.length < 2)
+            }
+            onClick={() => enter()}
+          >
+            {busy ? w.sending : w.create}
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => {
+              room.clearError();
+              setPanel("join");
+            }}
+          >
+            {w.join}
+          </button>
+          {err}
+        </Modal>
+      )}
+      {panel === "join" && !session && (
         <Modal pending={busy} title={w.join} w={w} close={close}>
           <form
             onSubmit={(e) => {
@@ -381,7 +698,8 @@ export function PokerApp() {
       )}
       {panel === "invite" && session && (
         <Modal title={w.invite} w={w} close={close}>
-          <p>{error?w.roomOffline:w.roomConnected}</p><Invite w={w} code={session.code} />
+          <p>{error ? w.roomOffline : w.roomConnected}</p>
+          <Invite w={w} code={session.code} />
         </Modal>
       )}
       {panel === "exit" && (
@@ -416,9 +734,23 @@ export function PokerApp() {
   );
 }
 
+export function useCountdown(deadline: number | undefined, offset: number) {
+  const [sample, setSample] = useState(() => ({ deadline, now: Date.now() }));
+  useEffect(() => {
+    if (!deadline) return;
+    const timer = setInterval(
+      () => setSample({ deadline, now: Date.now() }),
+      200,
+    );
+    return () => clearInterval(timer);
+  }, [deadline]);
+  if (!deadline || sample.deadline !== deadline) return 0;
+  return Math.max(0, Math.ceil((deadline - sample.now - offset) / 1000));
+}
 type TableProps = {
   game: GameState;
   seat: number;
+  offset: number;
   online: boolean;
   w: Words;
   lang: Lang;
@@ -430,6 +762,7 @@ type TableProps = {
   invite: () => void;
 };
 function Table({
+  offset,
   game: g,
   seat,
   online,
@@ -442,6 +775,7 @@ function Table({
   reset,
   invite,
 }: TableProps) {
+  const countdown = useCountdown(g.deadline, offset);
   const [picked, setPicked] = useState<number[]>([]);
   const hero = g.players[seat],
     turn = g.toAct === seat,
@@ -463,7 +797,9 @@ function Table({
           : g.players[id].nameEn;
   const marker = (id: number) => (
     <span className="markers">
-      {g.bringInSeat===id&&g.street==="third"&&<b aria-label={w.bring}>BI</b>}
+      {g.bringInSeat === id && g.street === "third" && (
+        <b aria-label={w.bring}>BI</b>
+      )}
       {g.dealer === id && <b aria-label={w.deal}>D</b>}
       {g.sbSeat === id && <b aria-label={w.sb}>SB</b>}
       {g.bbSeat === id && <b aria-label={w.bb}>BB</b>}
@@ -471,15 +807,25 @@ function Table({
   );
   const bet = (id: number) =>
     g.players[id].bet > 0 ? (
-      <span className="wager" aria-label={w.betLabel + " " + g.players[id].bet}>
+      <span
+        key={g.players[id].bet}
+        className="wager"
+        aria-label={w.betLabel + " " + g.players[id].bet}
+      >
         <i />
         {chips(g.players[id].bet)}
       </span>
     ) : null;
   const call = Math.min(hero.stack, toCallAmount(g, seat));
   const canPick = draw && turn && !blocked;
+  const away = g.away?.includes(seat);
   const status =
     blocked ||
+    (done && g.paused
+      ? w.paused
+      : done && g.deadline
+        ? w.next + " · " + countdown + w.seconds
+        : "") ||
     (waiting
       ? w.waiting
       : done
@@ -506,6 +852,12 @@ function Table({
             {w.buy} · 50 BB
           </button>
         );
+      if (online && seat !== 0)
+        return (
+          <button onClick={() => next(false)}>
+            {away ? w.backIn : w.away}
+          </button>
+        );
       if (live < 2)
         return (
           <button onClick={online ? invite : reset}>
@@ -515,7 +867,7 @@ function Table({
       if (!waiting)
         return (
           <button className="primary" onClick={() => next(false)}>
-            {w.next} →
+            {g.paused ? w.resume : w.pause}
           </button>
         );
       return null;
@@ -557,13 +909,15 @@ function Table({
   }
   return (
     <>
-      <div className={"board "+g.variant}>
+      <div className={"board " + g.variant}>
         <div className="felt">
           <div className="stamp">
             <Crest />
           </div>
         </div>
-        <div className="info">{g.variant==="stud"?w.ante+" 10":w.blinds+" 50 / 100"}</div>
+        <div className="info">
+          {g.variant === "stud" ? w.ante + " 10" : w.blinds + " 50 / 100"}
+        </div>
         <div className="number">
           {w.hand} #{g.handNo}
         </div>
@@ -604,7 +958,9 @@ function Table({
                 <small>
                   {done ? w.paid : w.pot} · {w.chips}
                 </small>
-                {done && <b>{lang === "zh" ? g.winnerTextZh : g.winnerTextEn}</b>}
+                {done && (
+                  <b>{lang === "zh" ? g.winnerTextZh : g.winnerTextEn}</b>
+                )}
               </>
             )}
           </div>
@@ -624,7 +980,7 @@ function Table({
                   : p.drew != null && !done
                     ? p.drew
                       ? w.drawn + " " + p.drew
-                      : w.stand
+                      : w.patDone
                     : "";
             return (
               <div
@@ -641,9 +997,11 @@ function Table({
                   <span>{online ? w.empty : w.sit}</span>
                 ) : (
                   <>
-                    {(reveal ||g.variant==="stud") && !p.folded && p.hole.length ? (
+                    {(reveal || g.variant === "stud") &&
+                    !p.folded &&
+                    p.hole.length ? (
                       <div className="shown">
-                        {(reveal?p.hole:upcards(p.hole)).map((c) => (
+                        {(reveal ? p.hole : upcards(p.hole)).map((c) => (
                           <PlayingCard key={cardId(c)} card={c} />
                         ))}
                       </div>
@@ -680,23 +1038,26 @@ function Table({
           {bet(seat)}
           <div className="hand">
             {displayHand(hero.hole).map(({ card, index }, order) => (
-<div className="slot" key={cardId(card)}>
- {g.variant==="stud"&&<small>{index>=2&&index<6?w.up:w.down}</small>}
-              <PlayingCard
-                card={card}
-                order={order}
-                selected={canPick && picked.includes(index)}
-                onClick={
-                  canPick
-                    ? () =>
-                        setPicked((prev) =>
-                          prev.includes(index)
-                            ? prev.filter((i) => i !== index)
-                            : [...prev, index],
-                        )
-                    : undefined
-                }
-              /></div>
+              <div className="slot" key={cardId(card)}>
+                {g.variant === "stud" && (
+                  <small>{index >= 2 && index < 6 ? w.up : w.down}</small>
+                )}
+                <PlayingCard
+                  card={card}
+                  order={order}
+                  selected={canPick && picked.includes(index)}
+                  onClick={
+                    canPick
+                      ? () =>
+                          setPicked((prev) =>
+                            prev.includes(index)
+                              ? prev.filter((i) => i !== index)
+                              : [...prev, index],
+                          )
+                      : undefined
+                  }
+                />
+              </div>
             ))}
           </div>
           <div className="identity">
@@ -704,16 +1065,29 @@ function Table({
             {marker(seat)}
             {w.you}
             <b>{formatBB(hero.stack)}</b>
-            {(hero.folded||currentLabel(g,seat,lang==="zh")) && (
+            {(hero.folded || currentLabel(g, seat, lang === "zh")) && (
               <small>
-                {hero.folded ? w.folded : currentLabel(g,seat,lang==="zh")}
+                {hero.folded ? w.folded : currentLabel(g, seat, lang === "zh")}
               </small>
             )}
           </div>
         </div>
       </div>
       <footer>
-        <div role="status">{status}</div>
+        <div role="status">
+          {done &&
+            g.awards?.map((a) => (
+              <span className="award" key={a.seat}>
+                {name(a.seat)} +{chips(a.amount)} ·{" "}
+              </span>
+            ))}
+          {status}
+        </div>
+        {done && g.mix && g.mix.hand === g.mix.limit && (
+          <div className="mix-status">
+            {w.upNext} → {gameName(w, g.mix.next)} · {w[`${g.mix.next}Short`]}
+          </div>
+        )}
         <div className="actions">{controls()}</div>
       </footer>
     </>

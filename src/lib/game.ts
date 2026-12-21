@@ -35,7 +35,16 @@ export type Player = {
   isHero: boolean;
 };
 
-export type GameState = {
+export type RoundInfo = {
+  casino?:import("./casino").Casino;
+  mix?:import("./mixed").Rotation;
+  history?:{variant:Variant;hand:number;awards:{seat:number;amount:number}[]}[];
+  deadline?:number;
+  paused?:boolean;
+  awards?:{seat:number; amount:number}[];
+  away?:number[];
+};
+export type GameState = RoundInfo & {
   variant:Variant;
   board:Card[];
   bringInSeat:number|null;
@@ -66,7 +75,7 @@ const BOTS: { en: string; zh: string; stack: number; sittingOut: boolean }[] = [
   { en: "Ken", zh: "Ken", stack: 4700, sittingOut: true },
 ];
 
-export function createInitialState(variant:Variant="draw"): GameState {
+export function createInitialState(variant:Variant="draw",deal=true): GameState {
   const players: Player[] = [
     makePlayer(0, "You", "你", true, false, 11325),
     ...BOTS.map((b, i) => makePlayer(i + 1, b.en, b.zh, false, b.sittingOut, b.stack)),
@@ -89,7 +98,7 @@ export function createInitialState(variant:Variant="draw"): GameState {
     sbSeat: null,
     bbSeat: null,
   };
-  return startHand(base);
+  return deal?startHand(base):base;
 }
 
 function makePlayer(
@@ -169,6 +178,7 @@ export function potTotal(state: GameState): number {
 
 export function startHand(prev: GameState, rng: () => number = Math.random): GameState {
   const state = clone(prev);
+  delete state.deadline;delete state.awards;
   const hero = state.players.find((p) => p.isHero);
   if (hero && hero.hole.length === 5 && state.street === "showdown") {
     state.previousHero = hero.hole.slice();
@@ -362,9 +372,10 @@ function finishHand(state: GameState): GameState {
     const unmatched=Math.max(0,winner.committed-Math.max(...state.players.filter(p=>p!==winner).map(p=>p.committed)));
     winner.committed-=unmatched;
     winner.stack += state.pot;
+    state.awards=[{seat:winner.id,amount:state.pot-unmatched}];
     state.winners = [winner.id];
-    state.winnerTextEn = "WINS";
-    state.winnerTextZh = "勝出";
+    state.winnerTextEn = "Uncontested";
+    state.winnerTextZh = "其他玩家已棄牌";
     state.pot = 0;
     return state;
   }
@@ -373,6 +384,7 @@ function finishHand(state: GameState): GameState {
   for (const a of awards) won.set(a.seat, (won.get(a.seat) ?? 0) + a.amount);
   for (const [seat, amount] of won) state.players[seat].stack += amount;
   state.winners = [...won.keys()];
+  state.awards=Array.from(won,([seat,amount])=>({seat,amount}));
   const show = state.winners[0];
   if(show!==undefined && state.variant!=="draw"){
     const key=bestHigh(state.variant,state.players[show].hole,state.board);
@@ -511,7 +523,7 @@ export function canRaise(state: GameState, seat: number) {
 
 export function buyBack(state:GameState, seat:number) {
   const player=state.players[seat];
-  if(state.street!=="showdown" || !player || player.stack!==0 || player.sittingOut) return state;
+  if(state.street!=="showdown" || !player || player.stack!==0 || (player.sittingOut&&!state.away?.includes(seat))) return state;
   const next=clone(state);
   next.players[seat].stack=STARTING_STACK;
   next.players[seat].allIn=false;

@@ -1,6 +1,8 @@
-import {useState} from "react";
-import {gameName} from "@/lib/i18n";
-import {variants,type Variant} from "@/lib/variants";
+import type { Mode } from "@/lib/mixed";
+import { PlayingCard } from "./PlayingCard";
+import { useState } from "react";
+import { gameName } from "@/lib/i18n";
+import { variants } from "@/lib/variants";
 import styles from "@/app/page.module.css";
 import type { ReactNode } from "react";
 import type { Words } from "@/lib/i18n";
@@ -50,28 +52,93 @@ export function AceOfSpades() {
   );
 }
 
-
-type Props={w:Words;busy:boolean;solo:(v:Variant)=>void;create:(v:Variant)=>void;join:()=>void;children:ReactNode};
-export function Lobby({w,busy,solo,create,join,children}:Props){
- const [filter,setFilter]=useState<Variant|"all">("all");
- const tabs=["all",...variants] as const;
- return <section className={styles.home}>
- <div className={styles.heading}><h1>{w.modes}</h1><span>{w.play}</span></div>
- <div role="group" aria-label={w.categories} className={styles.tabs}>
- {tabs.map(v=><button key={v} onClick={()=>setFilter(v)} aria-pressed={filter===v}>{v==="all"?w.allGames:v==="draw"?w.drawTab:w[v]}</button>)}
- </div>
- <section className={styles.list}>
- <h2>{w.single} · {w.start}</h2>
- {variants.map((v,i)=>filter==="all"||v===filter?<article key={v}>
- <span aria-hidden>{"♠♥♣♦"[i]}</span>
- <div><h3>{gameName(w,v)}</h3><p>{v==="omaha"?w.pl:v==="stud"?w.seven:w.nl} · {w.seats}</p></div>
- <button disabled={busy} onClick={()=>solo(v)}>{w.playNow}</button></article>:null)}
- </section>
- <section className={styles.friends}>
- <h2>{w.choose}</h2><p>{w.friendsInfo}</p>
- <div><button disabled={busy} onClick={()=>create(filter==="all"?"holdem":filter)}>{w.create}</button>
- <button disabled={busy} onClick={join}>{w.join}</button></div>
- </section>
- {children}
- </section>
+const groups = {
+  poker: variants,
+  mixed: ["mixed"],
+  casino: ["blackjack", "baccarat"],
+} as const;
+const art: Record<Mode, number[]> = {
+  holdem: [14, 14],
+  omaha: [10, 11, 12, 13],
+  stud: [7, 7, 7],
+  draw: [7, 5, 2],
+  mixed: [14, 7, 2, 13],
+  blackjack: [14, 13],
+  baccarat: [5, 4],
+};
+type Props = {
+  w: Words;
+  busy: boolean;
+  solo: (v: Mode) => void;
+  create: (v: Mode) => void;
+  rules: (v: Mode) => void;
+  join: () => void;
+  children: ReactNode;
+};
+export function Lobby({ w, busy, solo, create, join, rules, children }: Props) {
+  const [filter, setFilter] = useState<keyof typeof groups | "all">("all");
+  return (
+    <section className={styles.home}>
+      <div className={styles.heading}>
+        <div>
+          <h1>{w.modes}</h1>
+          <span>{w.play}</span>
+        </div>
+        <button disabled={busy} onClick={join}>
+          {w.join} ↗
+        </button>
+      </div>
+      <div role="group" aria-label={w.categories} className={styles.tabs}>
+        {(["all", "poker", "mixed", "casino"] as const).map((k) => (
+          <button
+            key={k}
+            onClick={() => setFilter(k)}
+            aria-pressed={filter === k}
+          >
+            {k === "all" ? w.allGames : w[k]}
+          </button>
+        ))}
+      </div>
+      {(["poker", "mixed", "casino"] as const).map((group, i) =>
+        filter === "all" || filter === group ? (
+          <section className={styles.group} key={group}>
+            <h2>
+              {"♠♣♦"[i]} {w[group]}
+            </h2>
+            <div className={styles.list}>
+              {groups[group].map((v) => (
+                <article key={v}>
+                  <div className={styles.art} aria-hidden>
+                    {art[v].map((rank, index) => (
+                      <PlayingCard
+                        key={index}
+                        card={{
+                          rank,
+                          suit: (["s", "h", "c", "d"] as const)[index],
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <h3>{gameName(w, v)}</h3>
+                  <p>{w[`${v}Short`]}</p>
+                  <button className={styles.help} onClick={() => rules(v)}>
+                    {w.rules} ↗
+                  </button>
+                  <div className={styles.controls}>
+                    <button disabled={busy} onClick={() => solo(v)}>
+                      {w.single}
+                    </button>
+                    <button disabled={busy} onClick={() => create(v)}>
+                      {w.choose}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null,
+      )}
+      {children}
+    </section>
+  );
 }

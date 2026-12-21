@@ -1,22 +1,36 @@
-import {upcards,variants,type Variant} from "./variants";
+import { normalizeCasino, type Move } from "./casino";
+import { upcards, variants, type Variant } from "./variants";
 import type { Card } from "./cards";
-import type { GameState, HeroAction, Player } from "./game";
+import type { GameState, HeroAction, Player, RoundInfo } from "./game";
 import { firebaseDatabaseUrl, normalizeRoomCode } from "./room";
 import type { SealedBlob } from "./roomSeal";
 
-export type SyncStatus = "connected" | "not-connected" | "missing-room" | "error";
+export type SyncStatus =
+  "connected" | "not-connected" | "missing-room" | "error";
 
 export type SeatClaim = {
+  seen?: number;
   clientId: string;
   publicKey?: JsonWebKey;
 };
 
 export type PendingAction =
+  | {
+      kind: "casino";
+      seat: number;
+      move: Move;
+      serial: number;
+      submitted?: number;
+    }
   | { kind: "action"; seat: number; action: HeroAction }
-  | { kind: "nextHand" | "buyBack"; seat: number };
+  | { kind: "pause" | "away"; seat: number; value: boolean }
+  | { kind: "buyBack"; seat: number };
 
-export type RoomPublic = {
- variant:Variant;board:Card[];bringInSeat:number|null;startedAt:number;
+export type RoomPublic = RoundInfo & {
+  variant: Variant;
+  board: Card[];
+  bringInSeat: number | null;
+  startedAt: number;
   street: GameState["street"];
   dealer: number;
   pot: number;
@@ -30,13 +44,18 @@ export type RoomPublic = {
   winnerTextZh: string;
   sbSeat: number | null;
   bbSeat: number | null;
-  players: Array<Omit<Player, "hole" | "isHero"> & { holeCount: number; exposed?:Card[] }>;
-
+  players: Array<
+    Omit<Player, "hole" | "isHero"> & { holeCount: number; exposed?: Card[] }
+  >;
 };
 
-export type ChatEntry={id:string;seat:number;copies:Record<string,SealedBlob>};
+export type ChatEntry = {
+  id: string;
+  seat: number;
+  copies: Record<string, SealedBlob>;
+};
 export type RoomDoc = {
- chat?:ChatEntry[];
+  chat?: ChatEntry[];
   rev: number;
   seats: Record<string, SeatClaim>;
   dealerClientId?: string;
@@ -76,8 +95,11 @@ export function normalizeSeats(raw: unknown): Record<string, SeatClaim> {
     });
     return seats;
   }
-  for (const [seat, claim] of Object.entries(raw as Record<string, SeatClaim | null>)) {
-    if (claim && typeof claim === "object" && claim.clientId) seats[seat] = claim;
+  for (const [seat, claim] of Object.entries(
+    raw as Record<string, SeatClaim | null>,
+  )) {
+    if (claim && typeof claim === "object" && claim.clientId)
+      seats[seat] = claim;
   }
   return seats;
 }
@@ -89,27 +111,45 @@ function normalizeBlobMap(raw: unknown): Record<string, SealedBlob> {
     ? raw.map((value, index) => [String(index), value] as const)
     : Object.entries(raw as Record<string, SealedBlob | null>);
   for (const [key, value] of entries) {
-    if (value && typeof value === "object" && "data" in value) out[key] = value as SealedBlob;
+    if (value && typeof value === "object" && "data" in value)
+      out[key] = value as SealedBlob;
   }
   return out;
 }
 
 export function normalizeRoomDoc(raw: unknown): RoomDoc | null {
   if (!raw || typeof raw !== "object") return null;
-  const doc = raw as Partial<RoomDoc> & { public?: Partial<RoomPublic>; hands?: unknown; deck?: unknown };
+  const doc = raw as Partial<RoomDoc> & {
+    public?: Partial<RoomPublic>;
+    hands?: unknown;
+    deck?: unknown;
+  };
   const pub: Partial<RoomPublic> = doc.public ?? {};
-  const players = asArray<RoomPublic["players"][number]>(pub.players).map((p) => ({
-    ...p,
-    drew: typeof p.drew==="number"?p.drew:null, lastAction: p.lastAction ?? null,
-    holeCount: typeof p.holeCount === "number" ? p.holeCount : 0,
-  }));
+  const players = asArray<RoomPublic["players"][number]>(pub.players).map(
+    (p) => ({
+      ...p,
+      drew: typeof p.drew === "number" ? p.drew : null,
+      lastAction: p.lastAction ?? null,
+      holeCount: typeof p.holeCount === "number" ? p.holeCount : 0,
+    }),
+  );
   return {
     rev: typeof doc.rev === "number" ? doc.rev : 0,
-    chat:asArray<ChatEntry>(doc.chat).slice(-25).map(({id,seat,copies})=>({id,seat,copies:normalizeBlobMap(copies)})),
+    chat: asArray<ChatEntry>(doc.chat)
+      .slice(-25)
+      .map(({ id, seat, copies }) => ({
+        id,
+        seat,
+        copies: normalizeBlobMap(copies),
+      })),
     seats: normalizeSeats(doc.seats),
     dealerClientId: doc.dealerClientId,
     public: {
-      variant:variants.find(v=>v===pub.variant)??"draw", board:asArray<Card>(pub.board),bringInSeat:pub.bringInSeat??null,startedAt:pub.startedAt??0,
+      ...roundInfo(pub),
+      variant: variants.find((v) => v === pub.variant) ?? "draw",
+      board: asArray<Card>(pub.board),
+      bringInSeat: pub.bringInSeat ?? null,
+      startedAt: pub.startedAt ?? 0,
       street: pub.street ?? "showdown",
       dealer: pub.dealer ?? 0,
       pot: pub.pot ?? 0,
@@ -124,20 +164,42 @@ export function normalizeRoomDoc(raw: unknown): RoomDoc | null {
       sbSeat: pub.sbSeat ?? null,
       bbSeat: pub.bbSeat ?? null,
       players,
-
     },
     sealedShowdown: normalizeBlobMap(doc.sealedShowdown),
     sealedHands: normalizeBlobMap(doc.sealedHands),
     dealerSealed: doc.dealerSealed,
-    pending: doc.pending?.kind==="action" && doc.pending.action.type==="draw"
-      ? {...doc.pending,action:{type:"draw",discard:asArray<number>(doc.pending.action.discard)}}
-      : doc.pending ?? null,
+    pending:
+      doc.pending?.kind === "action" && doc.pending.action.type === "draw"
+        ? {
+            ...doc.pending,
+            action: {
+              type: "draw",
+              discard: asArray<number>(doc.pending.action.discard),
+            },
+          }
+        : (doc.pending ?? null),
+  };
+}
+
+function roundInfo(s: RoundInfo): RoundInfo {
+  return {
+    casino: normalizeCasino(s.casino),
+    mix: s.mix,
+    history: s.history,
+    deadline: s.deadline,
+    paused: s.paused,
+    awards: s.awards,
+    away: s.away,
   };
 }
 
 export function toPublicState(state: GameState): RoomPublic {
   const pub: RoomPublic = {
-    variant:state.variant,board:state.board,bringInSeat:state.bringInSeat,startedAt:state.startedAt,
+    ...roundInfo(state),
+    variant: state.variant,
+    board: state.board,
+    bringInSeat: state.bringInSeat,
+    startedAt: state.startedAt,
     street: state.street,
     dealer: state.dealer,
     pot: state.pot,
@@ -162,9 +224,9 @@ export function toPublicState(state: GameState): RoomPublic {
       sittingOut: p.sittingOut,
       allIn: p.allIn,
       acted: p.acted,
-      drew: typeof p.drew==="number"?p.drew:null,
-      lastAction: p.lastAction??null,
-      exposed:state.variant==="stud"?upcards(p.hole):undefined,
+      drew: typeof p.drew === "number" ? p.drew : null,
+      lastAction: p.lastAction ?? null,
+      exposed: state.variant === "stud" ? upcards(p.hole) : undefined,
       holeCount: p.hole.length,
     })),
   };
@@ -192,8 +254,9 @@ export function packRoom(
     public: toPublicState(state),
   };
   if (extras.dealerClientId) doc.dealerClientId = extras.dealerClientId;
-  if (extras.sealedHands && Object.keys(extras.sealedHands).length > 0) doc.sealedHands = extras.sealedHands;
-  if(extras.sealedShowdown) doc.sealedShowdown=extras.sealedShowdown;
+  if (extras.sealedHands && Object.keys(extras.sealedHands).length > 0)
+    doc.sealedHands = extras.sealedHands;
+  if (extras.sealedShowdown) doc.sealedShowdown = extras.sealedShowdown;
   if (extras.dealerSealed) doc.dealerSealed = extras.dealerSealed;
   if (extras.pending) doc.pending = extras.pending;
   return doc;
@@ -205,14 +268,20 @@ export function viewFromRoom(
   ownHole: Card[] = [],
   knownHands: Record<string, Card[]> = {},
 ): GameState {
-
   const players: Player[] = (doc.public.players ?? []).map((p) => {
     const count = p.holeCount ?? 0;
     let hole: Card[] = [];
     if (p.id === mySeat && ownHole.length > 0) hole = ownHole.slice();
-    else if (knownHands[String(p.id)]?.length) hole = knownHands[String(p.id)].slice();
-
-    else hole = Array.from({ length: count }, (_,i) => (doc.public.variant==="stud" && i>=2&&i<6?p.exposed?.[i-2]:undefined)??{ ...PLACEHOLDER });
+    else if (knownHands[String(p.id)]?.length)
+      hole = knownHands[String(p.id)].slice();
+    else
+      hole = Array.from(
+        { length: count },
+        (_, i) =>
+          (doc.public.variant === "stud" && i >= 2 && i < 6
+            ? p.exposed?.[i - 2]
+            : undefined) ?? { ...PLACEHOLDER },
+      );
     return {
       id: p.id,
       nameEn: p.nameEn,
@@ -225,19 +294,23 @@ export function viewFromRoom(
       sittingOut: p.sittingOut,
       allIn: p.allIn,
       acted: p.acted,
-      drew: typeof p.drew==="number"?p.drew:null,
-      lastAction: p.lastAction??null,
+      drew: typeof p.drew === "number" ? p.drew : null,
+      lastAction: p.lastAction ?? null,
       isHero: p.id === mySeat,
     };
   });
   return {
     players,
-    variant:doc.public.variant??"draw",board:asArray<Card>(doc.public.board),bringInSeat:doc.public.bringInSeat??null,startedAt:doc.public.startedAt??0,
+    ...roundInfo(doc.public),
+    variant: doc.public.variant ?? "draw",
+    board: asArray<Card>(doc.public.board),
+    bringInSeat: doc.public.bringInSeat ?? null,
+    startedAt: doc.public.startedAt ?? 0,
     dealer: doc.public.dealer,
     deck: [],
     pot: doc.public.pot,
     street: doc.public.street,
-    toAct: doc.public.toAct??null,
+    toAct: doc.public.toAct ?? null,
     currentBet: doc.public.currentBet,
     minRaise: doc.public.minRaise,
     drawsLeft: doc.public.drawsLeft,
@@ -246,8 +319,8 @@ export function viewFromRoom(
     winnerTextEn: doc.public.winnerTextEn,
     winnerTextZh: doc.public.winnerTextZh,
     previousHero: [],
-    sbSeat: doc.public.sbSeat??null,
-    bbSeat: doc.public.bbSeat??null,
+    sbSeat: doc.public.sbSeat ?? null,
+    bbSeat: doc.public.bbSeat ?? null,
   };
 }
 
@@ -261,14 +334,19 @@ export function claimSeat(
   for (const [seat, claim] of Object.entries(normalized)) {
     if (claim?.clientId === clientId) {
       if (publicKey && !claim.publicKey) {
-        return { seats: { ...normalized, [seat]: { ...claim, publicKey } }, seat: Number(seat) };
+        return {
+          seats: { ...normalized, [seat]: { ...claim, publicKey } },
+          seat: Number(seat),
+        };
       }
       return { seats: normalized, seat: Number(seat) };
     }
   }
   for (let seat = 0; seat < seatCount; seat++) {
     if (!normalized[String(seat)]) {
-      const claim: SeatClaim = publicKey ? { clientId, publicKey } : { clientId };
+      const claim: SeatClaim = publicKey
+        ? { clientId, publicKey }
+        : { clientId };
       return { seats: { ...normalized, [String(seat)]: claim }, seat };
     }
   }
@@ -281,35 +359,58 @@ export function occupiedSeats(seats: Record<string, SeatClaim>): Set<number> {
 
 export type Snapshot = { doc: RoomDoc; etag: string };
 export async function fetchRoom(code: string): Promise<Snapshot> {
-  const res = await fetch(roomUrl(code), {cache:"no-store", headers:{"X-Firebase-ETag":"true"},signal:AbortSignal.timeout(9000)});
-  if(!res.ok) throw new Error("offline");
-  const etag=res.headers.get("ETag");
-  if(!etag) throw new Error("offline");
-  const doc=normalizeRoomDoc(await res.json());
-  if(!doc) throw new Error("missing");
-  return {doc,etag};
+  const res = await fetch(roomUrl(code), {
+    cache: "no-store",
+    headers: { "X-Firebase-ETag": "true" },
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) throw new Error("offline");
+  const etag = res.headers.get("ETag");
+  if (!etag) throw new Error("offline");
+  const doc = normalizeRoomDoc(await res.json());
+  if (!doc) throw new Error("missing");
+  return { doc, etag };
 }
 
 // A failed precondition is a conflict, never retry an action against a newer turn.
-export async function writeRoom(code:string,doc:RoomDoc,etag:string) {
-  const res=await fetch(roomUrl(code),{method:"PUT",headers:{"Content-Type":"application/json","If-Match":etag},body:JSON.stringify(doc),signal:AbortSignal.timeout(9000)});
-  if(!res.ok) throw new Error(res.status===412?"conflict":"offline");
+export async function writeRoom(code: string, doc: RoomDoc, etag: string) {
+  const res = await fetch(roomUrl(code), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "If-Match": etag },
+    body: JSON.stringify(doc),
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!res.ok) throw new Error(res.status === 412 ? "conflict" : "offline");
+  return res;
 }
 
-export function prepareOnlineState(state: GameState, occupied: Set<number>): GameState {
+export function prepareOnlineState(
+  state: GameState,
+  occupied: Set<number>,
+): GameState {
   const players = state.players.map((p) => ({
     ...p,
-    sittingOut: !occupied.has(p.id),
+    sittingOut:
+      !occupied.has(p.id) ||
+      (state.street === "showdown" && !!state.away?.includes(p.id)),
     hole: (p.hole ?? []).slice(),
   }));
   return { ...state, players, deck: (state.deck ?? []).slice() };
 }
 
 export function dealtHoleCount(doc: RoomDoc): number {
-  return (doc.public.players ?? []).reduce((sum, p) => sum + (p.holeCount ?? 0), 0);
+  return (doc.public.players ?? []).reduce(
+    (sum, p) => sum + (p.holeCount ?? 0),
+    0,
+  );
 }
 
-export function withPending(doc: RoomDoc, pending: PendingAction | null, rev: number, seats?: Record<string, SeatClaim>): RoomDoc {
+export function withPending(
+  doc: RoomDoc,
+  pending: PendingAction | null,
+  rev: number,
+  seats?: Record<string, SeatClaim>,
+): RoomDoc {
   const next: RoomDoc = {
     ...doc,
     rev,
@@ -320,7 +421,17 @@ export function withPending(doc: RoomDoc, pending: PendingAction | null, rev: nu
   return next;
 }
 
-export function sameTurn(before:RoomDoc,after:RoomDoc){
- return !before.pending&&!after.pending&&before.dealerSealed?.data===after.dealerSealed?.data&&
- JSON.stringify(before.seats)===JSON.stringify(after.seats)&&JSON.stringify(before.public)===JSON.stringify(after.public);
+export function sameTurn(before: RoomDoc, after: RoomDoc) {
+  return (
+    !before.pending &&
+    !after.pending &&
+    before.dealerSealed?.data === after.dealerSealed?.data &&
+    JSON.stringify(before.seats, (key, value) =>
+      key === "seen" ? undefined : value,
+    ) ===
+      JSON.stringify(after.seats, (key, value) =>
+        key === "seen" ? undefined : value,
+      ) &&
+    JSON.stringify(before.public) === JSON.stringify(after.public)
+  );
 }
