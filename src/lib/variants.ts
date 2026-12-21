@@ -13,6 +13,14 @@ export const studAnte=10;
 export const studBringIn=50;
 export const upcards=(cards:Card[])=>cards.slice(2,6);
 
+// Use deal positions, before any client-side hand sorting. Seventh is down.
+export function studRows(dealt: Card[]) {
+  return {
+    exposed: upcards(dealt),
+    concealed: [...dealt.slice(0, 2), ...dealt.slice(6, 7)],
+  };
+}
+
 const categories=[
  ["High card","高牌"],["One pair","一對"],["Two pair","兩對"],["Three of a kind","三條"],["Straight","順子"],["Flush","同花"],["Full house","葫蘆"],["Four of a kind","四條"],["Straight flush","同花順"]
 ];

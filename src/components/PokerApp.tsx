@@ -27,7 +27,7 @@ import {
 } from "@/lib/game";
 import { gameName, strings, type Lang, type Words } from "@/lib/i18n";
 import { normalizeRoomCode, roomLink } from "@/lib/room";
-import { cardId } from "@/lib/cards";
+import { cardId, type Card } from "@/lib/cards";
 import { PlayingCard } from "./PlayingCard";
 import { Icon, Brand, Portrait, base, CountdownTimer } from "./Artwork";
 import { AppearanceSettings, Profile, t, usePrefs } from "./ThemeProvider";
@@ -43,13 +43,15 @@ import {
 import { saveHistory, type Snapshot } from "@/lib/history";
 
 import { RoomChat } from "./RoomChat";
-import { variants, upcards, winningFive } from "@/lib/variants";
+import { variants, studRows, upcards, winningFive } from "@/lib/variants";
 import { Settings, Guide, MixEditor } from "./Settings";
 import type { ChatMessage } from "@/lib/roomChat";
 import { Lobby, modes } from "./Lobby";
+import { WalletButton, WalletUnavailable, crystalArt } from "./Crystal";
 import { useRoom } from "./useRoom";
 
 type Panel =
+  | "wallet"
   | "appearance"
   | "history"
   | "results"
@@ -65,7 +67,7 @@ type Panel =
   | "invite"
   | "exit"
   | "raise";
-function SettingsModal({
+export function SettingsModal({
   title,
   children,
   close,
@@ -82,9 +84,13 @@ function SettingsModal({
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
-    const viewport = window.visualViewport;
+    const owner = el.ownerDocument.defaultView ?? window;
+    const viewport = owner.visualViewport;
     const resize = () => {
-      el.style.setProperty("--vh", (viewport?.height ?? innerHeight) + "px");
+      el.style.setProperty(
+        "--vh",
+        (viewport?.height ?? owner.innerHeight) + "px",
+      );
       el.style.setProperty("--top", (viewport?.offsetTop ?? 0) + "px");
     };
     resize();
@@ -120,7 +126,7 @@ function SettingsModal({
     </dialog>
   );
 }
-function BettingControls({
+export function BettingControls({
   game,
   seat,
   w,
@@ -532,6 +538,7 @@ export function PokerApp() {
   const resultTitle = t(w, "Results", "戰績");
   const finalTitle = t(w, "Final standings", "最終排名");
   const appearance = t(w, "Appearance", "外觀");
+  const walletButton = <WalletButton w={w} open={() => setPanel("wallet")} />;
   const soloPlay = (v: Mode) => {
     selectGame(v);
     if (v === "mixed") setPanel("mix");
@@ -553,7 +560,10 @@ export function PokerApp() {
       </main>
     );
   return (
-    <main className={game ? (game.mix ? "playing mixed" : "playing") : "lobby"}>
+    <main
+      style={crystalArt}
+      className={game ? (game.mix ? "playing mixed" : "playing") : "lobby"}
+    >
       {storageError && (
         <button className="caption" onClick={() => storageFailed(false)}>
           {t(
@@ -638,6 +648,7 @@ export function PokerApp() {
       {!game ? (
         <Lobby
           w={w}
+          roomAction={walletButton}
           solo={soloPlay}
           create={create}
           choose={(v) => {
@@ -736,6 +747,11 @@ export function PokerApp() {
           />
         </SettingsModal>
       )}
+      {panel === "wallet" && (
+        <SettingsModal title={t(w, "Wallet", "錢包")} w={w} close={close}>
+          <WalletUnavailable w={w} />
+        </SettingsModal>
+      )}
       {panel === "history" && (
         <SettingsModal title={t(w, "History", "紀錄")} w={w} close={close}>
           <History w={w} />
@@ -752,6 +768,7 @@ export function PokerApp() {
             <Icon name="theme" />
             {appearance}
           </button>
+          {walletButton}
           {!game && <Profile w={w} />}
           {!session && (
             <label>
@@ -933,6 +950,13 @@ export function PokerApp() {
       {panel === "room" && !session && (
         <SettingsModal pending={busy} title={w.create} w={w} close={close}>
           <p>{error ? w.roomOffline : w.friendsInfo}</p>
+          <small>
+            {t(
+              w,
+              "Practice room · Chips stay at this table",
+              "練習房間 · 籌碼只限本桌使用",
+            )}
+          </small>
           <label>
             {w.game}
             <select
@@ -975,6 +999,13 @@ export function PokerApp() {
       )}
       {panel === "join" && !session && (
         <SettingsModal pending={busy} title={w.join} w={w} close={close}>
+          <small>
+            {t(
+              w,
+              "Practice room · Chips stay at this table",
+              "練習房間 · 籌碼只限本桌使用",
+            )}
+          </small>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1126,7 +1157,7 @@ type TableProps = {
   reset: () => void;
   invite: () => void;
 };
-function PokerTable({
+export function PokerTable({
   lost,
   offset,
   game: g,
@@ -1359,31 +1390,37 @@ function PokerTable({
             (g.winners.includes(seat) ? " winner" : "")
           }
         >
-          <div className="hand">
-            {displayHand(hero.hole).map(({ card, index }, order) => (
-              <div className="slot" key={cardId(card)}>
-                {g.variant === "stud" && (
-                  <small>{index >= 2 && index < 6 ? w.up : w.down}</small>
-                )}
-                <PlayingCard
-                  card={card}
-                  order={order}
-                  winning={wins.has(cardId(card))}
-                  selected={canPick && picked.includes(index)}
-                  onClick={
-                    canPick
-                      ? () =>
-                          setPicked((prev) =>
-                            prev.includes(index)
-                              ? prev.filter((i) => i !== index)
-                              : [...prev, index],
-                          )
-                      : undefined
-                  }
-                />
-              </div>
-            ))}
-          </div>
+          {g.variant === "stud" ? (
+            <StudHand
+              dealt={hero.hole}
+              wins={wins}
+              w={w}
+              revealed={reveal && !hero.folded}
+            />
+          ) : (
+            <div className="hand">
+              {displayHand(hero.hole).map(({ card, index }, order) => (
+                <div className="slot" key={cardId(card)}>
+                  <PlayingCard
+                    card={card}
+                    order={order}
+                    winning={wins.has(cardId(card))}
+                    selected={canPick && picked.includes(index)}
+                    onClick={
+                      canPick
+                        ? () =>
+                            setPicked((prev) =>
+                              prev.includes(index)
+                                ? prev.filter((i) => i !== index)
+                                : [...prev, index],
+                            )
+                        : undefined
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          )}
           <div className="identity">
             <Portrait seat={current(g.ledger, seat)?.avatar ?? 0} />
             {marker(seat)}
@@ -1418,6 +1455,61 @@ function PokerTable({
         <div className="actions">{controls()}</div>
       </footer>
     </>
+  );
+}
+
+function StudHand({
+  dealt,
+  wins,
+  w,
+  revealed,
+}: {
+  dealt: Card[];
+  wins: Set<string>;
+  w: Words;
+  revealed: boolean;
+}) {
+  if (!dealt.length) return null;
+  const { exposed, concealed } = studRows(dealt);
+  function row(cards: Card[], down: boolean) {
+    const label = !down
+      ? w.up
+      : revealed
+        ? t(w, "Revealed", "已公開")
+        : t(w, "Private", "暗牌");
+    const description = !down
+      ? t(w, "Visible to everyone at the table", "所有玩家均可看見")
+      : revealed
+        ? t(w, "Revealed at showdown", "已在攤牌時公開")
+        : t(w, "Only you can see these cards", "只有你能看見這些牌");
+    return (
+      <div
+        className="stud-row"
+        role="group"
+        aria-label={label + " · " + description}
+      >
+        <span className="stud-label" aria-hidden>
+          {down && !revealed && <Icon name="lock" size={13} />}
+          {label}
+        </span>
+        <div className="stud-cards">
+          {cards.map((card, i) => (
+            <PlayingCard
+              key={cardId(card)}
+              card={card}
+              order={i}
+              winning={wins.has(cardId(card))}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="hand stud-hand">
+      {row(exposed, false)}
+      {row(concealed, true)}
+    </div>
   );
 }
 

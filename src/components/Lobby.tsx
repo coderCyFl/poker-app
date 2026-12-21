@@ -61,6 +61,7 @@ export function GameCard({
 type Props = {
   w: Words;
   children: ReactNode;
+  roomAction?: ReactNode;
   solo: (v: Mode) => void;
   create: (v: Mode) => void;
   choose: (v: Mode) => void;
@@ -73,6 +74,7 @@ type Props = {
 export function Lobby({
   w,
   children,
+  roomAction,
   solo,
   create,
   choose,
@@ -143,6 +145,7 @@ export function Lobby({
               <Icon name="join" />
               {w.join}
             </button>
+            {roomAction}
             {resume && (
               <button onClick={rejoin}>
                 <Icon name="play" />

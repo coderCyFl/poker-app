@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+ <title>P.K Crystal</title>
+ <defs>
+  <linearGradient id="pk-ice" x2=".24" y2="1">
+   <stop stop-color="#ecffff"/><stop offset=".51" stop-color="#44f2ff"/><stop offset="1" stop-color="#00b7ff"/>
+  </linearGradient>
+ </defs>
+ <circle cx="50" cy="50" r="49.5" fill="#111b2c" stroke="#050a14"/>
+ <circle cx="50" cy="50" r="45.5" fill="#34475e" stroke="#60738b" stroke-width="2"/>
+ <circle cx="50" cy="50" r="43" fill="none" stroke="#44f2ff" stroke-width="8.5" stroke-dasharray="12 21.7721" stroke-dashoffset="-10.88605"/>
+ <circle cx="50" cy="50" r="36.5" fill="#050a14" stroke="#00d9ff" stroke-width="2.75"/>
+ <path fill="url(#pk-ice)" fill-rule="evenodd" d="M20 32H39L45 38V49L39 55H30V68H20ZM30 40V47H36V40ZM54 32H63V45L73 32H84L70 49L84 68H73L63 54V68H54ZM40 63L46 57L52 63L46 69Z"/>
+</svg>

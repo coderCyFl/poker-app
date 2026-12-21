@@ -1,4 +1,7 @@
 const icons = {
+  wallet:
+    "M20 9V6H5a2 2 0 0 1 0-4h12v4M3 4v14a2 2 0 0 0 2 2h15v-5M21 10h-5a2.5 2.5 0 0 0 0 5h5z",
+  lock: "M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3",
   join: "M9 5H4v14h5M13 8l4 4-4 4M7 12h10M20 3v18",
   plus: "M5 12h14M12 5v14",
   group:
@@ -78,7 +81,7 @@ export function Portrait({ seat }: { seat: number }) {
           d={
             "M8 60V34L" +
             (i % 2 ? "4 7 23 18H37L56 7" : "10 10Q18 5 23 18H37Q44 5 50 10") +
-            " 52 34V60Z"
+            "L52 34V60Z"
           }
         />
         <path d="M9 30Q29 4 51 30L30 43Z" fill={ear} />

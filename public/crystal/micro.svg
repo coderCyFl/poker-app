@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+ <title>P.K Crystal</title>
+ <circle cx="8" cy="8" r="8" fill="#050a14"/>
+ <circle cx="8" cy="8" r="6.65" fill="none" stroke="#34475e" stroke-width="1.5"/>
+ <circle cx="8" cy="8" r="6.65" fill="none" stroke="#44f2ff" stroke-width="1.5" stroke-dasharray="2.45 2.773" stroke-dashoffset="-1.3865"/>
+ <path fill="#a5fbff" fill-rule="evenodd" d="M3.3 5H6.8L7.75 6v2l-.95 1H5v2H3.3Zm1.7 1.35v1.3h1.25v-1.3ZM8.65 5h1.55v2.2L11.7 5h1.85l-2.1 2.85L13.6 11h-1.95L10.2 8.8V11H8.65Z"/>
+</svg>
