@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,25 +17,39 @@ concurrency:
 
 jobs:
   build:
+    env:
+      PK_WALLET_ENABLED: ${{ vars.PK_WALLET_ENABLED == 'true' && !contains(github.event.head_commit.message, '[practice-only]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - run: npm run lint
+      - name: Validate and build Pages
         env:
           GITHUB_PAGES: "true"
+          NEXT_PUBLIC_CRYSTAL_API: ${{ env.PK_WALLET_ENABLED == 'true' && vars.NEXT_PUBLIC_CRYSTAL_API || '' }}
+          NEXT_PUBLIC_CRYSTAL_FIREBASE_KEY: ${{ env.PK_WALLET_ENABLED == 'true' && vars.NEXT_PUBLIC_CRYSTAL_FIREBASE_KEY || '' }}
+        run: |
+          npm run build
+          if grep -rE --include='*.js' '127[.]0[.]0[.]1:(8787|9099)|demo-key' out >/dev/null; then
+            echo "Unexpected emulator configuration in Pages export"
+            exit 1
+          fi
+          if [ "$PK_WALLET_ENABLED" = true ]; then
+            node scripts/check-wallet-origin.mjs
+          fi
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: out
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:

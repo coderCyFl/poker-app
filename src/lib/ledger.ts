@@ -15,10 +15,12 @@ export type Entry = {
   out: number;
   left?: number;
   leaving?: boolean;
+  autoLeave?: boolean;
   played: number;
   games: Partial<Record<Mode, number>>;
 };
 export type Settlement = {
+  events?: import("./events").HandEvent[];
   hand: number;
   game: Mode;
   at: number;
@@ -26,6 +28,7 @@ export type Settlement = {
   rows: { id: string; delta: number; payout: number }[];
 };
 export type Ledger = {
+  live?: import("./events").HandEvent[];
   id: string;
   mode: Mode;
   started: number;
@@ -41,6 +44,14 @@ export type Ledger = {
 export const bought = (r: Entry) =>
   r.start + r.rebuys.reduce((s, b) => s + b.amount, 0);
 export const net = (r: Entry) => r.stack + r.out - bought(r);
+export function standings(people: Entry[]) {
+  const sorted = [...people].sort((a, b) => net(b) - net(a));
+  let rank = 0;
+  return sorted.map((player, i) => {
+    if (!i || net(sorted[i - 1]) !== net(player)) rank = i + 1;
+    return { player, rank };
+  });
+}
 export const current = (l: Ledger | undefined, seat: number) =>
   l?.people.find((p) => p.seat === seat && !p.left);
 export const started = (s: GameState) =>
@@ -55,7 +66,7 @@ export function enroll(
 ) {
   const mode = s.casino?.kind ?? (s.mix ? "mixed" : s.variant);
   const book: Ledger = s.ledger ?? {
-    id: crypto.randomUUID(),
+    id: s.sessionId ?? crypto.randomUUID(),
     mode,
     online: !!seats,
     started: now,
@@ -65,6 +76,7 @@ export function enroll(
     recent: [],
   };
   s.ledger = book;
+  s.sessionId = book.id;
   for (const p of s.players) {
     const claim = seats?.[p.id];
     if ((seats ? !claim || claim.retired : p.sittingOut) || current(book, p.id))
@@ -93,6 +105,13 @@ export function enroll(
       games: {},
     });
   }
+  if (s.events?.some((e) => e.seat !== undefined && !e.participant))
+    s.events = s.events.map((e) => {
+      const row = e.seat === undefined ? undefined : current(book, e.seat);
+      return !row || e.participant
+        ? e
+        : { ...e, participant: row.id, name: row.name };
+    });
 }
 export function rebuy(
   s: GameState,
@@ -141,6 +160,7 @@ export function record(s: GameState, now: number) {
     l.recent.push({
       game,
       hand: l.last,
+      events: s.events?.slice(),
       rows,
       at: now,
       house: c ? -rows.reduce((n, r) => n + r.delta, 0) : undefined,
@@ -159,6 +179,7 @@ export function record(s: GameState, now: number) {
     r.stack = 0;
     r.left = now;
     delete r.leaving;
+    delete r.autoLeave;
     const p = s.players[r.seat];
     p.stack = 0;
     p.sittingOut = true;

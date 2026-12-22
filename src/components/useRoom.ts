@@ -370,6 +370,7 @@ export function useRoom() {
         }
       }
       setSession((s) => s && { ...s, pending: true });
+      return true;
     } catch (e) {
       setError(message(e));
     } finally {

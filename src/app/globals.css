@@ -2143,3 +2143,260 @@ button.wallet-coin:enabled:hover {
     font-size: 12px;
   }
 }
+.cr-person,
+.cr-activity summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.cr-person {
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.cr-activity details {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.cr-activity summary {
+  cursor: pointer;
+  justify-content: space-between;
+}
+.cr-activity small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.cr-alert {
+  padding: 12px;
+  background: var(--surface);
+  border-radius: 14px;
+}
+.cr-alert button {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.solo-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 0;
+  min-width: 0;
+}
+.solo-options legend {
+  font-weight: 700;
+  padding-inline: 5px;
+}
+dialog .solo-options label {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+  min-width: 0;
+}
+dialog .solo-options select {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px;
+  font-size: 14px;
+}
+.solo-options small {
+  grid-column: 1/-1;
+}
+.sheet-title {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--secondary);
+}
+.sheet-title h2 {
+  position: static;
+}
+.sheet-title .turn-return {
+  width: 100%;
+  min-height: 38px;
+  padding: 6px;
+  font-size: 13px;
+  color: var(--active);
+}
+.turn-time,
+.seconds {
+  font-variant-numeric: tabular-nums;
+  color: var(--active);
+  font-size: 0.9em;
+}
+.seconds {
+  font-weight: 800;
+}
+.warning {
+  color: #ffbd57;
+}
+[data-theme="cloud"] .warning {
+  color: #9d3900;
+}
+.playing footer {
+  position: relative;
+}
+.turn-notice {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--secondary);
+  font-size: 12px;
+  min-height: 26px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  z-index: 9;
+}
+.log-nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.log-nav button {
+  font-size: 14px;
+  padding: 6px;
+}
+.log-scroll {
+  max-height: min(52dvh, 550px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.events {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+.events h4,
+.event {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
+}
+.events h4 {
+  border-radius: 8px;
+  background: var(--upper);
+  color: var(--active);
+  margin: 4px 0;
+}
+.event {
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.event small,
+.events h4 small {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.hand-detail {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 8px;
+  margin: 8px 0;
+}
+.hand-detail p {
+  font-weight: 600;
+  padding: 4px;
+}
+@media (min-width: 701px) {
+  .playing dialog:has(.log-scroll) {
+    margin-right: 16px;
+    width: min(420px, 48vw);
+  }
+}
+.room-qr {
+  justify-self: center;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+.share-link {
+  text-align: center;
+  color: var(--active);
+  padding: 8px;
+}
+button.shown {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 4px;
+  cursor: zoom-in;
+  box-shadow: none;
+}
+button.shown .back {
+  flex: none;
+  font-size: 0.8em;
+  width: 1.5em;
+  height: 3em;
+  margin-inline: -0.12em;
+}
+.card-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.card-zoom :is(.card, .back) {
+  font-size: clamp(18px, 6vw, 27px);
+  width: 2.3em;
+  height: 3.3em;
+}
+.confirm-amount dd {
+  font-variant-numeric: tabular-nums;
+}
+.log-legend {
+  display: flex;
+  justify-content: space-between;
+  padding-inline: 8px;
+}
+.log-net {
+  font-size: 14px;
+}
+.room-progress {
+  font-size: 14px;
+  color: var(--active);
+  margin-bottom: 12px;
+}
+
+/* Crystal wallet sheets */
+dialog:has(.wallet-footnote) {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+dialog:has(.wallet-footnote) .wallet-coin {
+  width: clamp(88px, 14dvh, 136px);
+  margin-block: 5px 10px;
+}
+dialog:has(.wallet-footnote) > div { gap: 11px; }
+dialog:has(.wallet-footnote) small { color: var(--muted); line-height: 1.45; }
+.cr-person .portrait { width: 40px; height: 40px; flex-shrink: 0; }
+.cr-links { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap: 4px; }
+button.cr-copy { background:transparent; border:0; padding: 4px 0; min-height:36px; font-size:13px; color:var(--text); text-decoration:underline; text-underline-offset:4px; }
+.cr-reward {padding:16px; border:1px solid var(--border); border-radius:16px; background:var(--surface)}
+.cr-reward p {color:var(--muted); margin-top:6px}
+.cr-scan { width:100%; max-height:34dvh; background:black; border-radius:14px; }
+@media(max-width:370px) {
+  dialog:has(.wallet-footnote) > div {padding-inline:14px;}
+  .cr-links button {font-size:12px}
+  .wallet-actions button {font-size:12px; white-space:normal}
+}
+
+button.caption.cr-notice {
+  pointer-events: auto;
+  animation: none;
+}
+@media (min-width: 520px) and (max-height: 470px) {
+  dialog:has(.wallet-footnote) .wallet-coin { width:auto; }
+}

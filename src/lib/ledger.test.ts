@@ -86,7 +86,7 @@ test("5,000 + 5,000 rebuy, 7,000 withdrawal persists as −3,000 across seat reu
   assert.equal(listHistory().length, 0);
 });
 test("pending all-in, split side pot and uncalled return reconcile once", () => {
-  let g = createTable("holdem");
+  let g = createTable("holdem",false,undefined,1,Math.random,{opponents:2});
   g.street = "river";
   const cards = (str: string) =>
     str

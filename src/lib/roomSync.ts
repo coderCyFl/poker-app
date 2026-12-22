@@ -6,6 +6,7 @@ import {
   record,
   requestExit,
 } from "./ledger";
+import { turnId, automaticAction, leavingAction } from "./turn";
 import { archive } from "./archive";
 import { casinoTick, casinoAction } from "./casino";
 import { rotation } from "./mixed";
@@ -92,6 +93,9 @@ export async function playerView(doc: RoomDoc, seat: number) {
     : {};
   const game = viewFromRoom(doc, seat, own, known);
   game.ledger = await readBook(doc, seat);
+  game.events =
+    game.ledger?.live ??
+    game.ledger?.recent.find((h) => h.hand === game.handNo)?.events;
   return game;
 }
 
@@ -167,7 +171,13 @@ export async function packSealedRoom(
     await Promise.all(
       Object.entries(seats).map(async ([id, claim]) => {
         if (claim.publicKey && book.people.some((r) => r.seat === Number(id)))
-          books[id] = await sealJson(book, claim.publicKey);
+          books[id] = await sealJson(
+            {
+              ...book,
+              live: state.street === "showdown" ? undefined : state.events,
+            },
+            claim.publicKey,
+          );
       }),
     );
     doc.books = books;
@@ -234,6 +244,10 @@ export async function dealerAdvance(
   let state = viewFromRoom(doc, dealerSeat, [], bundle?.hands ?? {});
   state = applyDealerBundle(state, bundle);
   state.ledger = await readBook(doc, dealerSeat);
+  state.events =
+    state.ledger?.live ??
+    state.ledger?.recent.find((h) => h.hand === state.handNo)?.events;
+  if (state.ledger) delete state.ledger.live;
   if (state.ledger?.ended) return null;
   const seats = structuredClone(doc.seats);
   const occupied = occupiedSeats(seats);
@@ -264,9 +278,13 @@ export async function dealerAdvance(
   if (
     pending?.kind === "leave" &&
     occupied.has(pending.seat) &&
-    pending.participant === current(state.ledger, pending.seat)?.id
-  )
+    pending.participant === current(state.ledger, pending.seat)?.id &&
+    (!pending.turn || pending.turn === turnId(state))
+  ) {
+    if (pending.immediate && !state.casino)
+      current(state.ledger, pending.seat)!.autoLeave = true;
     requestExit(state, pending.seat, false, now);
+  }
   state = prepareOnlineState(state, occupied);
   async function publish(next: GameState) {
     record(next, now);
@@ -351,16 +369,29 @@ export async function dealerAdvance(
       state = buyBack(state, doc.pending.seat);
       rebuy(state, doc.pending.seat, previous, now);
     } else if (doc.pending.kind === "action") {
-      state = applyAction(state, doc.pending.seat, doc.pending.action);
+      if (!doc.pending.turn || doc.pending.turn === turnId(state))
+        state = applyAction(state, doc.pending.seat, doc.pending.action);
     }
+    changed = true;
+  } else if (
+    state.toAct !== null &&
+    current(state.ledger, state.toAct)?.autoLeave
+  ) {
+    state = applyAction(
+      state,
+      state.toAct,
+      leavingAction(state),
+      Math.random,
+      "leave",
+    );
     changed = true;
   } else if (state.toAct !== null && !connected.has(state.toAct)) {
     state = applyAction(
       state,
       state.toAct,
-      state.street === "draw"
-        ? { type: "draw", discard: [] }
-        : { type: "fold" },
+      automaticAction(state),
+      Math.random,
+      "disconnect",
     );
     changed = true;
   } else if (
@@ -383,6 +414,8 @@ export async function dealerAdvance(
         state.variant,
         state.players.filter((p) => !p.sittingOut && p.stack).length,
       );
+    if (state.street === "predraw")
+      state.handNo = Math.max(state.ledger!.last, state.handNo - 1);
     state = startHand(state);
     changed = true;
   } else if (

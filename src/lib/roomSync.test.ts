@@ -145,7 +145,20 @@ test("room inactivity folds a missing actor and waits for a returning seat befor
     200,
   );
   assert.equal(called?.state.toAct, 1);
-  const folded = (await dealerAdvance(wire(called!.doc), "host", 26000))!;
+  const free = (await dealerAdvance(wire(called!.doc), "host", 26000))!;
+  assert.equal(free.state.notice?.action, "check");
+  assert.equal(free.state.street, "flop");
+  const raised = await dealerAdvance(
+    withPending(
+      initial.doc,
+      { kind: "action", seat: 0, action: { type: "raise", amount: 300 } },
+      3,
+    ),
+    "host",
+    200,
+  );
+  const folded = (await dealerAdvance(wire(raised!.doc), "host", 26000))!;
+  assert.equal(folded.state.notice?.action, "fold");
   assert.equal(folded.state.street, "showdown");
   assert.equal(folded.state.deadline, undefined);
   assert.equal(await dealerAdvance(folded.doc, "host", 30000), null);
@@ -220,3 +233,52 @@ for (const mode of ["blackjack", "baccarat"] as const)
         assert.equal(next.state.casino!.records!.length, 1);
     },
   );
+
+test("replaying an accepted action cannot consume another turn and reconnect preserves event IDs", async () => {
+  const { publicKey } = await loadRoomKeyPair();
+  const seats = {
+    0: { clientId: "host", publicKey },
+    1: { clientId: "guest", publicKey },
+  };
+  const first = (await dealerAdvance(
+    await packSealedRoom(createTable("draw", true), seats, 1, "host"),
+    "host",
+    100,
+  ))!;
+  const { turnId } = await import("./turn");
+  const action = {
+    kind: "action" as const,
+    seat: 0,
+    action: { type: "call" as const },
+    turn: turnId(first.state),
+  };
+  const called = (await dealerAdvance(
+    withPending(first.doc, action, 3),
+    "host",
+    110,
+  ))!;
+  const raised = (await dealerAdvance(
+    withPending(
+      called.doc,
+      { kind: "action", seat: 1, action: { type: "raise", amount: 300 } },
+      5,
+    ),
+    "host",
+    120,
+  ))!;
+  assert.equal(raised.state.toAct, 0);
+  const repeated = (await dealerAdvance(
+    withPending(raised.doc, action, 7),
+    "host",
+    130,
+  ))!;
+  assert.equal(repeated.state.toAct, 0);
+  const ids = raised.state.events!.map((e) => e.id);
+  assert.equal(new Set(ids).size, 4);
+  for (const i of [0, 1])
+    assert.deepEqual(
+      (await playerView(wire(repeated.doc), i)).events?.map((e) => e.id),
+      ids,
+    );
+  assert.equal(repeated.state.ledger!.last, 0);
+});

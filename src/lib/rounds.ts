@@ -5,6 +5,7 @@ import {
   STARTING_STACK,
   startHand,
   type GameState,
+  type SoloOptions,
 } from "./game";
 
 export function advancePoker(
@@ -22,7 +23,8 @@ export function advancePoker(
   ) {
     return state.deadline ? { ...state, deadline: undefined } : state;
   }
-  if (!state.deadline) return { ...state, deadline: now + (state.dealSeconds??5)*1000 };
+  if (!state.deadline)
+    return { ...state, deadline: now + (state.dealSeconds ?? 5) * 1000 };
   if (now < state.deadline) return state;
   const m = state.mix;
   const variant = m && m.hand === m.limit ? m.next : state.variant;
@@ -34,7 +36,8 @@ export function advancePoker(
     { ...state, history, variant, mix: m && rotate(m, eligible.length, rng) },
     rng,
   );
-  if (next.street === "showdown") next.deadline = now + (state.dealSeconds??5)*1000;
+  if (next.street === "showdown")
+    next.deadline = now + (state.dealSeconds ?? 5) * 1000;
   return next;
 }
 
@@ -44,6 +47,7 @@ export function createTable(
   mix: Mix = defaultMix,
   now = Date.now(),
   rng = Math.random,
+  options?: Partial<SoloOptions>,
 ) {
   const variant =
     mode === "mixed"
@@ -51,7 +55,8 @@ export function createTable(
       : mode === "blackjack" || mode === "baccarat"
         ? "holdem"
         : mode;
-  const state = createInitialState(variant, false);
+  const state = createInitialState(variant, false, options);
+  if (online || mode === "blackjack" || mode === "baccarat") delete state.solo;
   state.startedAt = now;
   if (online) {
     for (const p of state.players) {
@@ -68,6 +73,12 @@ export function createTable(
     }
     return setupCasino(state, mode, now, rng);
   }
-  if (mode === "mixed") state.mix = rotation(mix, variant, online ? 1 : 3, rng);
+  if (mode === "mixed")
+    state.mix = rotation(
+      mix,
+      variant,
+      online ? 1 : state.solo!.opponents + 1,
+      rng,
+    );
   return startHand(state, rng);
 }

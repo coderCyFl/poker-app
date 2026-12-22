@@ -18,7 +18,7 @@ test("Omaha must use exactly two private cards, even with a royal board",()=>{
  assert.deepEqual(bestHigh("omaha",cards("8s 9s 2h 3d"),board),[8,12]);
 });
 test("Omaha pot cap includes call, engine rejects overbet",()=>{
- const g=createInitialState("omaha");
+ const g=createInitialState("omaha",true,{opponents:2});
  assert.equal(maxRaiseTo(g,0),350);
  assert.equal(applyAction(g,0,{type:"raise",amount:351}),g);
  const next=applyAction(g,0,{type:"raise",amount:350});
@@ -64,7 +64,7 @@ for(const v of variants){
  });
 }
 test("main pot, split side pot and uncalled return",()=>{
- const g=createInitialState("holdem");
+ const g=createInitialState("holdem",true,{opponents:2});
  g.street="river";g.board=cards("2s 4h 6c 8d Tc");
  const players=g.players.filter(p=>p.hole.length);
  for(const [i,p] of players.entries()){

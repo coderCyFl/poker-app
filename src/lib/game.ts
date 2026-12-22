@@ -1,4 +1,17 @@
-import { type Variant,streets,initialCards,upcards,studAnte,studBringIn,bestHigh,highKey,compareKeys,highLabel } from "./variants";
+import { highDescription } from "./information";
+import { emit, type HandEvent } from "./events";
+import {
+  type Variant,
+  streets,
+  initialCards,
+  upcards,
+  studAnte,
+  studBringIn,
+  bestHigh,
+  highKey,
+  compareKeys,
+  highLabel,
+} from "./variants";
 import { Card, freshDeck, shuffle, SUITS, cardId } from "./cards";
 import { compare27, evaluate27, shortWinnerLabel } from "./evaluate";
 
@@ -35,22 +48,39 @@ export type Player = {
   isHero: boolean;
 };
 
+export type ActionSource =
+  "player" | "bot" | "timeout" | "disconnect" | "leave" | "dealer";
 export type RoundInfo = {
-  ledger?:import("./ledger").Ledger;
-  dealSeconds?:number;
-  casino?:import("./casino").Casino;
-  mix?:import("./mixed").Rotation;
-  history?:{variant:Variant;hand:number;awards:{seat:number;amount:number}[]}[];
-  deadline?:number;
-  paused?:boolean;
-  awards?:{seat:number; amount:number}[];
-  away?:number[];
+  serial?: number;
+  notice?: {
+    hand: number;
+    serial: number;
+    seat: number;
+    action: "check" | "fold" | "standpat";
+    source: ActionSource;
+  };
+  ledger?: import("./ledger").Ledger;
+  dealSeconds?: number;
+  casino?: import("./casino").Casino;
+  mix?: import("./mixed").Rotation;
+  history?: {
+    variant: Variant;
+    hand: number;
+    awards: { seat: number; amount: number }[];
+  }[];
+  deadline?: number;
+  paused?: boolean;
+  awards?: { seat: number; amount: number }[];
+  away?: number[];
 };
 export type GameState = RoundInfo & {
-  variant:Variant;
-  board:Card[];
-  bringInSeat:number|null;
-  startedAt:number;
+  solo?: SoloOptions;
+  sessionId?: string;
+  events?: HandEvent[];
+  variant: Variant;
+  board: Card[];
+  bringInSeat: number | null;
+  startedAt: number;
   players: Player[];
   dealer: number;
   deck: Card[];
@@ -69,20 +99,58 @@ export type GameState = RoundInfo & {
   bbSeat: number | null;
 };
 
-const BOTS: { en: string; zh: string; stack: number; sittingOut: boolean }[] = [
-  { en: "Rod", zh: "Rod", stack: 5199, sittingOut: false },
-  { en: "Viper", zh: "Viper", stack: 4775, sittingOut: true },
-  { en: "Hale", zh: "Hale", stack: 4001, sittingOut: false },
-  { en: "Wes", zh: "Wes", stack: 4700, sittingOut: true },
-  { en: "Ken", zh: "Ken", stack: 4700, sittingOut: true },
-];
-
-export function createInitialState(variant:Variant="draw",deal=true): GameState {
+export type Difficulty = "easy" | "normal" | "hard";
+export type SoloOptions = {
+  opponents: number;
+  difficulty: Difficulty;
+  buyIn: number;
+  turnSeconds: number;
+};
+export const defaultSolo: SoloOptions = {
+  opponents: 5,
+  difficulty: "normal",
+  buyIn: 100,
+  turnSeconds: 0,
+};
+export function soloOptions(input: Partial<SoloOptions> = {}): SoloOptions {
+  return {
+    opponents:input.opponents && [1,2,3,4,5].includes(input.opponents)?input.opponents:defaultSolo.opponents,
+    difficulty:
+      input.difficulty === "easy" || input.difficulty === "hard"
+        ? input.difficulty
+        : "normal",
+    buyIn: input.buyIn === 50 || input.buyIn === 200 ? input.buyIn : 100,
+    turnSeconds: input.turnSeconds === 30 ? 30 : 0,
+  };
+}
+const BOTS = ["Rod", "Viper", "Hale", "Wes", "Ken"];
+export function createInitialState(
+  variant: Variant = "draw",
+  deal = true,
+  options: Partial<SoloOptions> = defaultSolo,
+): GameState {
+  const solo = soloOptions(options),
+    chips = solo.buyIn * BB;
   const players: Player[] = [
-    makePlayer(0, "You", "你", true, false, 11325),
-    ...BOTS.map((b, i) => makePlayer(i + 1, b.en, b.zh, false, b.sittingOut, b.stack)),
+    makePlayer(0, "You", "你", true, false, chips),
+    ...BOTS.map((name, i) =>
+      makePlayer(
+        i + 1,
+        name,
+        name,
+        false,
+        i >= solo.opponents,
+        i >= solo.opponents ? 0 : chips,
+      ),
+    ),
   ];
-  const base: GameState = {variant,board:[],bringInSeat:null,startedAt:Date.now(),
+  const base: GameState = {
+    sessionId: crypto.randomUUID(),
+    solo,
+    variant,
+    board: [],
+    bringInSeat: null,
+    startedAt: Date.now(),
     players,
     dealer: 5,
     deck: [],
@@ -100,7 +168,7 @@ export function createInitialState(variant:Variant="draw",deal=true): GameState 
     sbSeat: null,
     bbSeat: null,
   };
-  return deal?startHand(base):base;
+  return deal ? startHand(base) : base;
 }
 
 function makePlayer(
@@ -131,7 +199,9 @@ function makePlayer(
 
 function clone(state: GameState): GameState {
   return {
-    ...state,board:state.board.slice(),
+    ...state,
+    events: state.events?.slice(),
+    board: state.board.slice(),
     players: state.players.map((p) => ({ ...p, hole: p.hole.slice() })),
     deck: state.deck.slice(),
     winners: state.winners.slice(),
@@ -143,7 +213,11 @@ function inHand(p: Player): boolean {
   return !p.sittingOut && !p.folded && p.hole.length > 0;
 }
 
-function nextSeat(state: GameState, from: number, pred: (p: Player) => boolean): number | null {
+function nextSeat(
+  state: GameState,
+  from: number,
+  pred: (p: Player) => boolean,
+): number | null {
   const n = state.players.length;
   for (let step = 1; step <= n; step++) {
     const id = (from + step) % n;
@@ -156,13 +230,23 @@ function canActBetting(p: Player): boolean {
   return inHand(p) && !p.allIn && p.stack > 0;
 }
 
-function post(state: GameState, seat: number, amount: number) {
+function post(
+  state: GameState,
+  seat: number,
+  amount: number,
+  kind: "ante" | "bring" | "sb" | "bb",
+) {
   const p = state.players[seat];
   const pay = Math.min(amount, p.stack);
   p.stack -= pay;
   p.bet += pay;
   p.committed += pay;
   if (p.stack === 0) p.allIn = true;
+  emit(state, kind, seat, {
+    added: pay,
+    total: kind === "ante" ? 0 : p.bet,
+    allIn: p.allIn,
+  });
 }
 
 function collectBets(state: GameState) {
@@ -178,9 +262,13 @@ export function potTotal(state: GameState): number {
   return state.pot + state.players.reduce((s, p) => s + p.bet, 0);
 }
 
-export function startHand(prev: GameState, rng: () => number = Math.random): GameState {
+export function startHand(
+  prev: GameState,
+  rng: () => number = Math.random,
+): GameState {
   const state = clone(prev);
-  delete state.deadline;delete state.awards;
+  delete state.deadline;
+  delete state.awards;
   const hero = state.players.find((p) => p.isHero);
   if (hero && hero.hole.length === 5 && state.street === "showdown") {
     state.previousHero = hero.hole.slice();
@@ -195,7 +283,6 @@ export function startHand(prev: GameState, rng: () => number = Math.random): Gam
     p.acted = false;
     p.drew = null;
     p.lastAction = null;
-
   }
 
   state.pot = 0;
@@ -204,8 +291,10 @@ export function startHand(prev: GameState, rng: () => number = Math.random): Gam
   state.winnerTextZh = "";
   state.toAct = state.sbSeat = state.bbSeat = null;
   state.currentBet = 0;
-  state.drawsLeft = state.variant==="draw"?1:0;
-  state.board=[];state.bringInSeat=null;state.minRaise=BB;
+  state.drawsLeft = state.variant === "draw" ? 1 : 0;
+  state.board = [];
+  state.bringInSeat = null;
+  state.minRaise = BB;
   state.deck = shuffle(freshDeck(), rng);
 
   const live = state.players.filter((p) => !p.sittingOut && p.stack > 0);
@@ -216,30 +305,47 @@ export function startHand(prev: GameState, rng: () => number = Math.random): Gam
   }
 
   state.handNo += 1;
-  const dealer = nextSeat(state, state.dealer, (p) => !p.sittingOut && p.stack > 0);
+  state.serial = 0;
+  state.events = [];
+  const dealer = nextSeat(
+    state,
+    state.dealer,
+    (p) => !p.sittingOut && p.stack > 0,
+  );
   state.dealer = dealer ?? state.dealer;
 
-  const dealt=live;
-  for(let round=0;round<initialCards[state.variant];round++){
-    for(const p of dealt)p.hole.push(state.deck.pop()!);
+  const dealt = live;
+  for (let round = 0; round < initialCards[state.variant]; round++) {
+    for (const p of dealt) p.hole.push(state.deck.pop()!);
   }
-  state.street=streets[state.variant][0];
-  if(state.variant==="stud"){
-    for(const p of dealt)post(state,p.id,studAnte);
+  state.street = streets[state.variant][0];
+  if (state.variant === "stud") {
+    for (const p of dealt) post(state, p.id, studAnte, "ante");
+    for (const p of dealt) emit(state, "expose", p.id);
     collectBets(state);
-    const low=[...dealt].sort((a,b)=>a.hole[2].rank-b.hole[2].rank || SUITS.indexOf(b.hole[2].suit)-SUITS.indexOf(a.hole[2].suit))[0];
-    const bring=low.allIn?nextSeat(state,low.id,canActBetting):low.id;
-    state.bringInSeat=bring;
-    if(bring!==null)post(state,bring,studBringIn);
-  }else{
-    state.sbSeat=dealt.length===2?state.dealer:nextSeat(state,state.dealer,inHand);
-    state.bbSeat=nextSeat(state,state.sbSeat!,inHand);
-    post(state,state.sbSeat!,SB);
-    post(state,state.bbSeat!,BB);
+    const low = [...dealt].sort(
+      (a, b) =>
+        a.hole[2].rank - b.hole[2].rank ||
+        SUITS.indexOf(b.hole[2].suit) - SUITS.indexOf(a.hole[2].suit),
+    )[0];
+    const bring = low.allIn ? nextSeat(state, low.id, canActBetting) : low.id;
+    state.bringInSeat = bring;
+    if (bring !== null) post(state, bring, studBringIn, "bring");
+  } else {
+    state.sbSeat =
+      dealt.length === 2 ? state.dealer : nextSeat(state, state.dealer, inHand);
+    state.bbSeat = nextSeat(state, state.sbSeat!, inHand);
+    post(state, state.sbSeat!, SB, "sb");
+    post(state, state.bbSeat!, BB, "bb");
   }
-  state.currentBet=Math.max(...dealt.map(p=>p.bet));
-  if(state.variant!=="stud" && dealt.filter(canActBetting).length>=2)state.currentBet=BB;
-  state.toAct=nextSeat(state,state.bringInSeat??state.bbSeat??state.dealer,canActBetting);
+  state.currentBet = Math.max(...dealt.map((p) => p.bet));
+  if (state.variant !== "stud" && dealt.filter(canActBetting).length >= 2)
+    state.currentBet = BB;
+  state.toAct = nextSeat(
+    state,
+    state.bringInSeat ?? state.bbSeat ?? state.dealer,
+    canActBetting,
+  );
   if (bettingRoundComplete(state)) {
     return advanceStreet(state);
   }
@@ -267,7 +373,11 @@ function drawRoundComplete(state: GameState): boolean {
 }
 
 function nextBettingActor(state: GameState, from: number): number | null {
-  return nextSeat(state, from, (p) => canActBetting(p) && !(p.acted && p.bet === state.currentBet));
+  return nextSeat(
+    state,
+    from,
+    (p) => canActBetting(p) && !(p.acted && p.bet === state.currentBet),
+  );
 }
 
 function nextDrawActor(state: GameState, from: number): number | null {
@@ -283,26 +393,38 @@ function advanceStreet(state: GameState): GameState {
     return finishHand(state);
   }
 
-  if(state.variant!=="draw"){
-    const order:readonly Street[]=streets[state.variant];
-    const next=order[order.indexOf(state.street)+1];
-    if(!next)return finishHand(state);
-    state.street=next;
-    if(state.variant==="stud"){
-      for(const p of alive)p.hole.push(state.deck.pop()!);
+  if (state.variant !== "draw") {
+    const order: readonly Street[] = streets[state.variant];
+    const next = order[order.indexOf(state.street) + 1];
+    if (!next) return finishHand(state);
+    state.street = next;
+    if (state.variant === "stud") {
+      for (const p of alive) p.hole.push(state.deck.pop()!);
+      if (next === "seventh") emit(state, "street");
+      else for (const p of alive) emit(state, "expose", p.id);
       // On equal exposed hands, first in clockwise order after the dealer acts.
-      const actors=alive.filter(canActBetting).sort((a,b)=>((a.id+5-state.dealer)%6)-((b.id+5-state.dealer)%6));
-      actors.sort((a,b)=>compareKeys(highKey(upcards(b.hole)),highKey(upcards(a.hole))));
-      state.toAct=actors[0]?.id??null;
-    }else{
+      const actors = alive
+        .filter(canActBetting)
+        .sort(
+          (a, b) =>
+            ((a.id + 5 - state.dealer) % 6) - ((b.id + 5 - state.dealer) % 6),
+        );
+      actors.sort((a, b) =>
+        compareKeys(highKey(upcards(b.hole)), highKey(upcards(a.hole))),
+      );
+      state.toAct = actors[0]?.id ?? null;
+    } else {
       state.deck.pop(); // burn before each board street
-      for(let n=next==="flop"?3:1;n>0;n--)state.board.push(state.deck.pop()!);
-      state.toAct=nextBettingActor(state,state.dealer);
+      for (let n = next === "flop" ? 3 : 1; n > 0; n--)
+        state.board.push(state.deck.pop()!);
+      emit(state, "board");
+      state.toAct = nextBettingActor(state, state.dealer);
     }
-    return bettingRoundComplete(state)?advanceStreet(state):state;
+    return bettingRoundComplete(state) ? advanceStreet(state) : state;
   }
   if (state.street === "predraw") {
     state.street = "draw";
+    emit(state, "street");
     state.drawsLeft = 1;
     const first = nextDrawActor(state, state.dealer);
     state.toAct = first;
@@ -314,6 +436,7 @@ function advanceStreet(state: GameState): GameState {
 
   if (state.street === "draw") {
     state.street = "postdraw";
+    emit(state, "street");
     state.drawsLeft = 0;
     const first = nextBettingActor(state, state.dealer);
     state.toAct = first;
@@ -324,27 +447,49 @@ function advanceStreet(state: GameState): GameState {
   return finishHand(state);
 }
 
+// Refund the unmatched excess once. Folded contributions fund a pot,
+// but only an eligible player's cap can start another side pot.
+function refund(g: GameState) {
+  const [top, second] = [...g.players].sort(
+    (a, b) => b.committed - a.committed,
+  );
+  const excess = top.committed - second.committed;
+  if (!excess) return;
+  top.stack += excess;
+  top.committed -= excess;
+  g.pot -= excess;
+  emit(g, "return", top.id, { added: -excess });
+}
 function awardSidePots(state: GameState): { seat: number; amount: number }[] {
   const contributors = state.players.filter((p) => p.committed > 0);
-  const levels = [...new Set(contributors.map((p) => p.committed))].sort((a, b) => a - b);
+  const levels = [
+    ...new Set(contributors.filter(inHand).map((p) => p.committed)),
+  ].sort((a, b) => a - b);
   const awards: { seat: number; amount: number }[] = [];
-  let prev = 0;
+  let prev = 0,
+    pool = 0,
+    remaining = state.pot;
   for (const level of levels) {
-    const slice = level - prev;
-    const involved = contributors.filter((p) => p.committed >= level);
-    const amount = slice * involved.length;
-    // A lone contribution above every other stack is an uncalled return.
-    if(involved.length===1){involved[0].stack+=amount;involved[0].committed-=amount;prev=level;continue}
-    const eligible = involved.filter(inHand);
-    if (eligible.length === 0) {
-      prev = level;
-      continue;
-    }
+    const eligible = contributors.filter(
+      (p) => inHand(p) && p.committed >= level,
+    );
+    const amount =
+      level === levels.at(-1)
+        ? remaining
+        : contributors.reduce(
+            (sum, p) => sum + Math.max(0, Math.min(level, p.committed) - prev),
+            0,
+          );
     let best = eligible[0];
     let winners = [best];
     for (let i = 1; i < eligible.length; i++) {
-      const cmp = state.variant==="draw"?compare27(eligible[i].hole, best.hole)
-        :compareKeys(bestHigh(state.variant,best.hole,state.board),bestHigh(state.variant,eligible[i].hole,state.board));
+      const cmp =
+        state.variant === "draw"
+          ? compare27(eligible[i].hole, best.hole)
+          : compareKeys(
+              bestHigh(state.variant, best.hole, state.board),
+              bestHigh(state.variant, eligible[i].hole, state.board),
+            );
       if (cmp < 0) {
         best = eligible[i];
         winners = [best];
@@ -358,23 +503,31 @@ function awardSidePots(state: GameState): { seat: number; amount: number }[] {
       const extra = remainder > 0 ? 1 : 0;
       remainder -= extra;
       awards.push({ seat: w.id, amount: share + extra });
+      remaining -= share + extra;
+      emit(state, "award", w.id, {
+        pool,
+        split: winners.length > 1,
+        added: share + extra,
+        pot: remaining,
+      });
     }
     prev = level;
+    pool++;
   }
   return awards;
 }
 
 function finishHand(state: GameState): GameState {
   collectBets(state);
+  refund(state);
   state.street = "showdown";
   state.toAct = null;
   const alive = contenders(state);
   if (alive.length === 1) {
     const winner = alive[0];
-    const unmatched=Math.max(0,winner.committed-Math.max(...state.players.filter(p=>p!==winner).map(p=>p.committed)));
-    winner.committed-=unmatched;
     winner.stack += state.pot;
-    state.awards=[{seat:winner.id,amount:state.pot-unmatched}];
+    state.awards = [{ seat: winner.id, amount: state.pot }];
+    emit(state, "award", winner.id, { added: state.pot, pool: 0, pot: 0 });
     state.winners = [winner.id];
     state.winnerTextEn = "Uncontested";
     state.winnerTextZh = "其他玩家已棄牌";
@@ -386,12 +539,13 @@ function finishHand(state: GameState): GameState {
   for (const a of awards) won.set(a.seat, (won.get(a.seat) ?? 0) + a.amount);
   for (const [seat, amount] of won) state.players[seat].stack += amount;
   state.winners = [...won.keys()];
-  state.awards=Array.from(won,([seat,amount])=>({seat,amount}));
+  state.awards = Array.from(won, ([seat, amount]) => ({ seat, amount }));
   const show = state.winners[0];
-  if(show!==undefined && state.variant!=="draw"){
-    const key=bestHigh(state.variant,state.players[show].hole,state.board);
-    state.winnerTextEn=highLabel(key,false);state.winnerTextZh=highLabel(key,true);
-  }else if (show !== undefined && state.players[show].hole.length === 5) {
+  if (show !== undefined && state.variant !== "draw") {
+    const key = bestHigh(state.variant, state.players[show].hole, state.board);
+    state.winnerTextEn = highLabel(key, false);
+    state.winnerTextZh = highLabel(key, true);
+  } else if (show !== undefined && state.players[show].hole.length === 5) {
     state.winnerTextEn = shortWinnerLabel(state.players[show].hole, false);
     state.winnerTextZh = shortWinnerLabel(state.players[show].hole, true);
   }
@@ -407,20 +561,48 @@ export type HeroAction =
   | { type: "raise"; amount: number }
   | { type: "draw"; discard: number[] };
 
-export function applyAction(prev: GameState, seat: number, action: HeroAction): GameState {
+export function applyAction(
+  prev: GameState,
+  seat: number,
+  action: HeroAction,
+  rng: () => number = Math.random,
+  source: ActionSource = "player",
+): GameState {
   const state = clone(prev);
   if (state.toAct !== seat) return prev;
+  state.serial = (prev.serial ?? 0) + 1;
+  if (source === "timeout" || source === "disconnect" || source === "leave") {
+    state.notice = {
+      hand: state.handNo,
+      serial: state.serial,
+      seat,
+      source,
+      action:
+        action.type === "draw"
+          ? "standpat"
+          : action.type === "check"
+            ? "check"
+            : "fold",
+    };
+  }
   const p = state.players[seat];
 
   if (state.street === "draw") {
     if (action.type !== "draw" || !Array.isArray(action.discard)) return prev;
-    const discard = [...new Set(action.discard)].filter((i) => Number.isInteger(i) && i >= 0 && i < p.hole.length);
+    const discard = [...new Set(action.discard)].filter(
+      (i) => Number.isInteger(i) && i >= 0 && i < p.hole.length,
+    );
+    if (discard.length !== action.discard.length) return prev;
     if (discard.length > state.deck.length) {
       // A single draw can exhaust the stub. Only earlier discards are
       // outside the held hands (including folded hands) and remaining stub.
-      const accounted = new Set([...state.deck, ...state.players.flatMap(player => player.hole)].map(cardId));
-      const prior = freshDeck().filter(card => !accounted.has(cardId(card)));
-      state.deck = shuffle([...state.deck, ...prior]);
+      const accounted = new Set(
+        [...state.deck, ...state.players.flatMap((player) => player.hole)].map(
+          cardId,
+        ),
+      );
+      const prior = freshDeck().filter((card) => !accounted.has(cardId(card)));
+      state.deck = shuffle([...state.deck, ...prior], rng);
     }
     const nextHole = p.hole.slice();
     for (const i of discard) {
@@ -430,13 +612,20 @@ export function applyAction(prev: GameState, seat: number, action: HeroAction): 
     p.hole = nextHole;
     p.drew = discard.length;
     p.lastAction = discard.length === 0 ? "standpat" : "discard";
+    emit(
+      state,
+      discard.length ? "draw" : "standpat",
+      seat,
+      { count: discard.length },
+      source,
+    );
     const next = nextDrawActor(state, seat);
     if (next === null || drawRoundComplete(state)) return advanceStreet(state);
     state.toAct = next;
     return state;
   }
 
-  if (state.street==="showdown" || !canActBetting(p)) return prev;
+  if (state.street === "showdown" || !canActBetting(p)) return prev;
 
   const toCall = Math.max(0, state.currentBet - p.bet);
 
@@ -445,7 +634,7 @@ export function applyAction(prev: GameState, seat: number, action: HeroAction): 
     p.acted = true;
     p.lastAction = "fold";
   } else if (action.type === "check") {
-    if (toCall > 0) return state;
+    if (toCall > 0) return prev;
     p.acted = true;
     p.lastAction = "check";
   } else if (action.type === "call") {
@@ -458,16 +647,17 @@ export function applyAction(prev: GameState, seat: number, action: HeroAction): 
     p.lastAction = p.allIn ? "allin" : "call";
   } else if (action.type === "bet" || action.type === "raise") {
     // amount is the total street bet we raise TO
-    if (!Number.isSafeInteger(action.amount) || !canRaise(state,seat)) return prev;
+    if (!Number.isSafeInteger(action.amount) || !canRaise(state, seat))
+      return prev;
     const target = Math.max(action.amount, 0);
     const maxTarget = p.bet + p.stack;
-    if(target>maxRaiseTo(state,seat))return prev;
-    const raiseTo=target;
+    if (target > maxRaiseTo(state, seat)) return prev;
+    const raiseTo = target;
     if (raiseTo <= state.currentBet) return prev;
     const opening = state.currentBet === 0;
-    const minTo=minRaiseTo(state);
+    const minTo = minRaiseTo(state);
     const isAllIn = raiseTo === maxTarget;
-    if (raiseTo < minTo && !isAllIn) return state;
+    if (raiseTo < minTo && !isAllIn) return prev;
     const pay = raiseTo - p.bet;
     p.stack -= pay;
     p.bet = raiseTo;
@@ -475,20 +665,33 @@ export function applyAction(prev: GameState, seat: number, action: HeroAction): 
     if (p.stack === 0) p.allIn = true;
     const raiseSize = raiseTo - state.currentBet;
     if (raiseSize > 0) {
-      if (state.currentBet > 0) state.minRaise = Math.max(state.minRaise, raiseSize);
+      if (state.currentBet > 0)
+        state.minRaise = Math.max(state.minRaise, raiseSize);
       else state.minRaise = Math.max(BB, raiseTo);
       state.currentBet = raiseTo;
       for (const other of state.players) {
-        if (other.id !== seat && raiseSize >= state.minRaise) other.acted = false;
+        if (other.id !== seat && raiseSize >= state.minRaise)
+          other.acted = false;
       }
     }
     p.acted = true;
     if (p.allIn) p.lastAction = "allin";
     else p.lastAction = opening ? "bet" : "raise";
   } else {
-    return state;
+    return prev;
   }
 
+  emit(
+    state,
+    action.type === "bet" || action.type === "raise"
+      ? prev.currentBet
+        ? "raise"
+        : "bet"
+      : action.type,
+    seat,
+    { added: p.bet - prev.players[seat].bet, total: p.bet, allIn: p.allIn },
+    source,
+  );
   if (contenders(state).length <= 1) return finishHand(state);
   if (bettingRoundComplete(state)) return advanceStreet(state);
   const next = nextBettingActor(state, seat);
@@ -519,33 +722,59 @@ export function handLabel(cards: Card[], zh: boolean): string {
 
 export function canRaise(state: GameState, seat: number) {
   const p = state.players[seat];
-  return p.stack+p.bet>state.currentBet && (!p.acted || state.currentBet-p.bet>=state.minRaise)
-    && state.players.some(other=>other.id!==seat && canActBetting(other));
+  return (
+    p.stack + p.bet > state.currentBet &&
+    (!p.acted || state.currentBet - p.bet >= state.minRaise) &&
+    state.players.some((other) => other.id !== seat && canActBetting(other))
+  );
 }
 
-export function buyBack(state:GameState, seat:number) {
-  const player=state.players[seat];
-  if(state.street!=="showdown" || !player || player.stack!==0 || (player.sittingOut&&!state.away?.includes(seat))) return state;
-  const next=clone(state);
-  next.players[seat].stack=STARTING_STACK;
-  next.players[seat].allIn=false;
+export function buyBack(state: GameState, seat: number) {
+  const player = state.players[seat];
+  if (
+    state.street !== "showdown" ||
+    !player ||
+    player.stack !== 0 ||
+    (player.sittingOut && !state.away?.includes(seat))
+  )
+    return state;
+  const next = clone(state);
+  next.players[seat].stack = state.solo
+    ? BB * state.solo.buyIn
+    : STARTING_STACK;
+  next.players[seat].allIn = false;
   return next;
 }
 
 export function displayHand(cards: Card[]) {
-  return cards.map((card,index)=>({card,index})).sort((a,b)=>SUITS.indexOf(a.card.suit)-SUITS.indexOf(b.card.suit)||b.card.rank-a.card.rank);
+  return cards
+    .map((card, index) => ({ card, index }))
+    .sort(
+      (a, b) =>
+        SUITS.indexOf(a.card.suit) - SUITS.indexOf(b.card.suit) ||
+        b.card.rank - a.card.rank,
+    );
 }
 
-export function formatBB(chips:number) {
-  return Number((chips / BB).toFixed(1)) + " BB";
+export function formatBB(chips: number) {
+  return Number((chips / BB).toFixed(2)) + " BB";
 }
 
-export function maxRaiseTo(state:GameState,seat:number){
- const player=state.players[seat],stack=player.bet+player.stack;
- return state.variant==="omaha"?Math.min(stack,state.currentBet+potTotal(state)+toCallAmount(state,seat)):stack;
+export function maxRaiseTo(state: GameState, seat: number) {
+  const player = state.players[seat],
+    stack = player.bet + player.stack;
+  return state.variant === "omaha"
+    ? Math.min(
+        stack,
+        state.currentBet + potTotal(state) + toCallAmount(state, seat),
+      )
+    : stack;
 }
-export function currentLabel(state:GameState,seat:number,zh:boolean){
- const {variant,board,players}=state,hole=players[seat].hole;
- if(!hole.length)return "";
- return variant==="draw"?handLabel(hole,zh):highLabel(bestHigh(variant,hole,board),zh);
+export function currentLabel(state: GameState, seat: number, zh: boolean) {
+  const { variant, players } = state,
+    hole = players[seat].hole;
+  if (!hole.length) return "";
+  return variant === "draw"
+    ? handLabel(hole, zh)
+    : highDescription(state, seat, zh);
 }

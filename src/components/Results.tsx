@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { gameName, type Words } from "@/lib/i18n";
 import { formatChips as chips } from "@/lib/game";
-import { bought, net, type Entry } from "@/lib/ledger";
+import { standings, bought, net, type Entry } from "@/lib/ledger";
 import {
   cacheRows,
   clearHistory,
@@ -12,6 +12,7 @@ import {
 import { older } from "@/lib/archive";
 import type { Mode } from "@/lib/mixed";
 import { variants } from "@/lib/variants";
+import { HandDetails } from "./ActionLog";
 import { Portrait } from "./Artwork";
 import { t } from "./ThemeProvider";
 
@@ -73,16 +74,18 @@ export function Results({
   away = [],
   lost = [],
   live = false,
+  game,
 }: {
   s: Snapshot;
   w: Words;
   away?: number[];
   lost?: number[];
   live?: boolean;
+  game?: import("@/lib/game").GameState;
 }) {
   const l = s.ledger,
     me = mine(s);
-  const people = [...l.people].sort((a, b) => net(b) - net(a));
+  const people = standings(l.people);
   function state(r: Entry) {
     if (r.left)
       return l.ended && r.left === l.ended
@@ -132,14 +135,14 @@ export function Results({
         <div className="rankline">
           <span>{w.player}</span>
           <span>{t(w, "Bought in", "買入")}</span>
-          <span>{t(w, "Stack / exit", "持有或取出")}</span>
+          <span>{t(w, "Settled / exit", "已結算或取出")}</span>
           <span>{w.net}</span>
         </div>
-        {people.map((r) => (
+        {people.map(({ player: r, rank }) => (
           <details className={r.id === me.id ? "personal" : ""} key={r.id}>
             <summary className="rankline">
               <span>
-                <b>{people.findIndex((x) => net(x) === net(r)) + 1}</b>
+                <b>{rank}</b>
                 <Portrait seat={r.avatar} />
                 <span>
                   {r.name} {r.id === me.id && "· " + w.you}
@@ -155,11 +158,19 @@ export function Results({
             </summary>
             {totals(w, r)}
             <dl>
-              <dt>{t(w, "Starting stack", "起始籌碼")}</dt>
+              <dt>{t(w, "Starting buy-in", "起始買入")}</dt>
               <dd>{chips(r.start)}</dd>
               <dt>{t(w, "Rebuys", "再買入")}</dt>
               <dd>{chips(bought(r) - r.start)}</dd>
-              <dt>{w.balance}</dt>
+              {game && !game.casino && !r.left && s.pending && (
+                <>
+                  <dt>{t(w, "Chips behind", "手上籌碼")}</dt>
+                  <dd>{chips(game.players[r.seat].stack)}</dd>
+                  <dt>{t(w, "Committed this hand", "本局已投入")}</dt>
+                  <dd>{chips(game.players[r.seat].committed)}</dd>
+                </>
+              )}
+              <dt>{t(w, "Settled balance", "已結算餘額")}</dt>
               <dd>{chips(r.stack)}</dd>
             </dl>
             {r.rebuys.map((b, i) => (
@@ -263,6 +274,7 @@ function Breakdown({ s, w }: { s: Snapshot; w: Words }) {
               #{h.hand} · {gameName(w, h.game)} ·{" "}
               <Delta w={w} n={h.rows.find((r) => r.id === s.me)?.delta ?? 0} />
             </summary>
+            {h.house === undefined && <HandDetails row={h} me={s.me} w={w} />}
             {h.rows.map((r) => (
               <p key={r.id}>
                 {name(r.id)} · {w.net} <Delta w={w} n={r.delta} />{" "}

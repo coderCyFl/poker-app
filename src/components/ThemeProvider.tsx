@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { defaultSolo, soloOptions } from "@/lib/game";
 import { Brand, Portrait } from "./Artwork";
 import { PlayingCard } from "./PlayingCard";
 import type { Words } from "@/lib/i18n";
@@ -27,6 +28,8 @@ export const defaults = {
   avatar: 0,
   delay: 5,
   speed: "normal",
+  solo: defaultSolo,
+  units: "chips",
 };
 type Prefs = typeof defaults;
 const Context = createContext({
@@ -41,7 +44,8 @@ let cache: Prefs | undefined;
 const read = () => {
   if (!cache) {
     try {
-      cache = { ...defaults, ...JSON.parse(localStorage.getItem(key) || "{}") };
+      const data = JSON.parse(localStorage.getItem(key) || "{}");
+      cache = { ...defaults, ...data, solo: soloOptions(data?.solo ?? {}) };
     } catch {
       cache = defaults;
     }
@@ -270,6 +274,8 @@ export function AppearanceSettings({ w }: { w: Words }) {
             avatar: p.avatar,
             speed: p.speed,
             delay: p.delay,
+            units: p.units,
+            solo: p.solo,
           })
         }
       >

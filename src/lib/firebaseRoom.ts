@@ -25,9 +25,15 @@ export type PendingAction =
       serial: number;
       submitted?: number;
     }
-  | { kind: "action"; seat: number; action: HeroAction }
+  | { kind: "action"; seat: number; action: HeroAction; turn?: string }
   | { kind: "pause" | "away"; seat: number; value: boolean }
-  | { kind: "leave"; seat: number; participant: string }
+  | {
+      kind: "leave";
+      seat: number;
+      participant: string;
+      immediate?: boolean;
+      turn?: string;
+    }
   | { kind: "buyBack"; seat: number };
 
 export type RoomPublic = RoundInfo & {
@@ -197,6 +203,8 @@ export function normalizeRoomDoc(raw: unknown): RoomDoc | null {
 
 function roundInfo(s: RoundInfo): RoundInfo {
   return {
+    serial: s.serial,
+    notice: s.notice,
     dealSeconds: s.dealSeconds,
     casino: normalizeCasino(s.casino),
     mix: s.mix,

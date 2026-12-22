@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { formatBB, type GameState } from "@/lib/game";
+import { units } from "@/lib/information";
+import { usePrefs, t } from "./ThemeProvider";
+import { type GameState } from "@/lib/game";
 import { gameName, type Lang, type Words } from "@/lib/i18n";
 import { variants, studAnte, studBringIn } from "@/lib/variants";
 
@@ -47,6 +49,8 @@ export function Settings({
   lang: Lang;
   change: (l: Lang) => void;
 }) {
+  const { p, update } = usePrefs();
+  const amount = units(g, p.units);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -72,6 +76,25 @@ export function Settings({
         <Guide w={w} v={g.casino.kind} />
       ) : (
         <>
+          <label>
+            {t(w, "Display amounts", "籌碼顯示")}
+            <select
+              value={p.units}
+              onChange={(e) => update({ units: e.target.value })}
+            >
+              <option value="chips">{w.chips}</option>
+              <option value="bb">BB</option>
+            </select>
+          </label>
+          {stud && (
+            <small>
+              {t(
+                w,
+                "Stud uses chips, ante and bring-in.",
+                "梭哈以籌碼、前注和帶入注顯示。",
+              )}
+            </small>
+          )}
           <dl>
             <dt>{w.game}</dt>
             <dd>{gameName(w, g.variant)}</dd>
@@ -87,11 +110,11 @@ export function Settings({
       <h3>{w.stats}</h3>
       <dl>
         <dt>{w.minStack}</dt>
-        <dd>{formatBB(Math.min(...stacks))}</dd>
+        <dd>{amount(Math.min(...stacks))}</dd>
         <dt>{w.avgStack}</dt>
-        <dd>{formatBB(stacks.reduce((a, b) => a + b, 0) / stacks.length)}</dd>
+        <dd>{amount(stacks.reduce((a, b) => a + b, 0) / stacks.length)}</dd>
         <dt>{w.maxStack}</dt>
-        <dd>{formatBB(Math.max(...stacks))}</dd>
+        <dd>{amount(Math.max(...stacks))}</dd>
       </dl>
       {!g.casino && (
         <>

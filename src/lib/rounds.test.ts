@@ -25,14 +25,14 @@ for (const v of variants)
     assert.equal(advancePoker(dealt, 9010, true), dealt);
     wait.players[0].stack = 0;
     assert.equal(advancePoker(wait, 5010, true).handNo, 1);
-    wait.players[1].stack = 0;
+    for (const p of wait.players.slice(1, 5)) p.stack = 0;
     assert.equal(advancePoker(wait, 5010, false).handNo, 1);
   });
 test("ordered, random and orbit mixed games keep session history and balances", () => {
   const rng = mulberry32(42);
   for (const length of [1, 3, 6, "orbit"] as const) {
     let g = createTable("mixed", false, { ...defaultMix, length }, 1, rng);
-    const n = length === "orbit" ? 3 : length;
+    const n = length === "orbit" ? 6 : length;
     assert.equal(g.mix!.limit, n);
     for (let i = 0; i < 4 * n; i++) {
       assert.equal(g.variant, variants[Math.floor(i / n)]);

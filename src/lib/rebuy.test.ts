@@ -7,6 +7,6 @@ for(const v of variants)test(v+" no auto refill, manual buy-back only once betwe
  assert.equal(buyBack(g,0),g);
  g.street="showdown";
  const sit=startHand(g);assert.equal(sit.players[0].stack,0);assert.equal(sit.players[0].hole.length,0);
- const paid=buyBack(g,0);assert.equal(paid.players[0].stack,5000);assert.equal(buyBack(paid,0),paid);
+ const paid=buyBack(g,0);assert.equal(paid.players[0].stack,10000);assert.equal(buyBack(paid,0),paid);
  assert.ok(startHand(paid).players[0].hole.length);
 });

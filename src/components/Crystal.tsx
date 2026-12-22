@@ -71,13 +71,13 @@ export function CrystalActions({
   w,
   refill,
   send,
-  history,
+  receive,
   disabled,
 }: {
   w: Words;
   refill?: () => void;
   send?: () => void;
-  history?: () => void;
+  receive?: () => void;
   disabled?: boolean;
 }) {
   return (
@@ -95,9 +95,9 @@ export function CrystalActions({
         <Icon name="arrow" />
         {t(w, "Send", "轉送")}
       </button>
-      <button type="button" disabled={!history || disabled} onClick={history}>
-        <Icon name="clock" />
-        {t(w, "History", "紀錄")}
+      <button type="button" disabled={!receive || disabled} onClick={receive}>
+        <Icon name="grid" />
+        {t(w, "Receive", "接收")}
       </button>
     </div>
   );
@@ -118,17 +118,17 @@ export function WalletUnavailable({ w }: { w: Words }) {
       <div className="wallet-info">
         <strong>
           <Icon name="lock" size={16} />
-          {t(w, "Wallet unavailable", "錢包尚未開放")}
+          {t(w, "Practice only", "練習模式")}
         </strong>
         <p>
           {t(
             w,
-            "Balances and transfers are disabled. You can still play with practice chips. They stay at the table.",
-            "餘額及轉送功能尚未開放。你仍可使用練習籌碼遊玩，練習籌碼只限在牌桌上使用。",
+            "This version has no wallet service configured. Play with practice chips or open a wallet-enabled version to send free Crystals.",
+            "此版本未設定錢包服務。你可使用練習籌碼，或開啟已啟用錢包的版本來轉送免費水晶。",
           )}
         </p>
       </div>
-      <CrystalActions w={w} />
+
       <PlayOnly w={w} />
     </>
   );

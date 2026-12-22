@@ -48,3 +48,9 @@ next-env.d.ts
 /public/next.svg
 /public/vercel.svg
 /public/window.svg
+
+# Private local wallet storage and emulator logs
+/.wallet-data/
+*.sqlite
+*.sqlite-*
+firebase-debug*.log

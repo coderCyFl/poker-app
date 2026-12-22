@@ -7,19 +7,31 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/*.test.ts"
+    "test": "tsx --test src/lib/*.test.ts server/*.test.ts",
+    "test:browser": "node scripts/browser-solo.mjs && node scripts/browser-rooms.mjs",
+    "test:bots": "tsx scripts/bot-simulation.ts",
+    "wallet:local": "tsx server/index.ts --emulator",
+    "wallet:serve": "tsx server/index.ts",
+    "wallet:auth": "firebase emulators:start --project demo-pk-crystal --only auth --config server/firebase.json",
+    "wallet:test-auth": "tsx --test server/auth.integration.ts",
+    "wallet:test-browser": "node scripts/browser-wallet.mjs"
   },
   "dependencies": {
+    "jsqr": "^1.4.0",
     "next": "16.5.1",
+    "qrcode.react": "^4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@types/node": "^22.20.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "firebase-admin": "^13.10.0",
+    "playwright-core": "^1.62.1",
+    "pngjs": "^7.0.0",
     "tsx": "^4.23.15",
     "typescript": "^5"
   }
