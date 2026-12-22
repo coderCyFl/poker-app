@@ -1,3 +1,4 @@
+import { rules } from "./practiceRules";
 import { normalizeCasino, type Move } from "./casino";
 import { upcards, variants, type Variant } from "./variants";
 import type { Card } from "./cards";
@@ -34,6 +35,7 @@ export type PendingAction =
       immediate?: boolean;
       turn?: string;
     }
+  | { kind: "show"; seat: number; turn: string }
   | { kind: "buyBack"; seat: number };
 
 export type RoomPublic = RoundInfo & {
@@ -203,6 +205,9 @@ export function normalizeRoomDoc(raw: unknown): RoomDoc | null {
 
 function roundInfo(s: RoundInfo): RoundInfo {
   return {
+    shownSeat: s.shownSeat,
+    rules: s.rules ? rules(s.rules) : undefined,
+    reserve: s.reserve,
     serial: s.serial,
     notice: s.notice,
     dealSeconds: s.dealSeconds,

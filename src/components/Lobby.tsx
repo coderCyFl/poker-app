@@ -178,7 +178,17 @@ export function Lobby({
               {w.holdemTitle}
             </button>
             <p>
-              {w.nl}　·　{t(w, "2–6 players", "2–6 人")}
+              {p.solo.opponents + 1} {t(w, "players", "人")} · {p.solo.buyIn} BB
+              ·{" "}
+              {p.solo.difficulty === "normal"
+                ? t(w, "Normal", "普通")
+                : p.solo.difficulty === "hard"
+                  ? t(w, "Hard", "困難")
+                  : t(w, "Easy", "簡單")}{" "}
+              · {p.solo.turnSeconds ? p.solo.turnSeconds + w.seconds : "∞"}
+              <button className="edit-solo" onClick={() => choose("holdem")}>
+                {t(w, "Edit setup", "編輯設定")}
+              </button>
             </p>
             <div className="feature-buttons">
               <button className="primary" onClick={() => solo("holdem")}>

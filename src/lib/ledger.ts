@@ -25,6 +25,7 @@ export type Settlement = {
   game: Mode;
   at: number;
   house?: number;
+  blind?: number;
   rows: { id: string; delta: number; payout: number }[];
 };
 export type Ledger = {
@@ -159,6 +160,7 @@ export function record(s: GameState, now: number) {
     l.last = s.handNo;
     l.recent.push({
       game,
+      blind: s.rules?.blind,
       hand: l.last,
       events: s.events?.slice(),
       rows,

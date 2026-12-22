@@ -96,12 +96,13 @@ export function HandDetails({
   w: Words;
 }) {
   const own = ownHand(me, row.hand);
+  const [step, seek] = useState(row.events?.length ?? 0);
   const drew = row.events?.some(
     (e) => e.participant === me && (e.type === "draw" || e.type === "standpat"),
   );
   return (
     <div className="hand-detail">
-      {own && (
+      {own && step === row.events?.length && (
         <>
           {own.before && drew && (
             <p>
@@ -118,7 +119,19 @@ export function HandDetails({
           ))}
         </>
       )}
-      <Events events={row.events} w={w} />
+      {!!row.events?.length && (
+        <label>
+          {t(w, "Replay", "重播")} · {step}/{row.events.length}
+          <input
+            type="range"
+            min={1}
+            max={row.events.length}
+            value={step}
+            onChange={(e) => seek(+e.target.value)}
+          />
+        </label>
+      )}
+      <Events events={row.events?.slice(0, step)} w={w} />
     </div>
   );
 }

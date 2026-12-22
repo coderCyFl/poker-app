@@ -1,3 +1,4 @@
+import { t } from "./ThemeProvider";
 import { Brand, CountdownTimer, Portrait } from "./Artwork";
 import { current } from "@/lib/ledger";
 import { useEffect, useRef, useState } from "react";
@@ -80,7 +81,10 @@ export function CasinoTable({
     stack = g.players[seat].stack;
   const [side, select] = useState<Side>("player");
   const [amount, setAmount] = useState(0);
+  const late =
+    !!g.ledger?.online && c.phase === "betting" && !mine && seconds <= 3;
   const betting =
+    !late &&
     c.phase === "betting" &&
     !mine &&
     !g.ledger?.ending &&
@@ -232,7 +236,9 @@ export function CasinoTable({
         <div role="status">
           {w.balance} <b>{stack}</b> ·{" "}
           {blocked ||
-            (settled ? (
+            (late ? (
+              t(w, "Next betting window soon", "請等待下一局下注")
+            ) : settled ? (
               <span className="award">
                 {w.net} {result > 0 ? "+" : ""}
                 {result}

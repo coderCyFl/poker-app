@@ -6,7 +6,7 @@ import {
   formatChips,
   toCallAmount,
 } from "./game";
-import { bestHigh, upcards, highLabel, highKey } from "./variants";
+import { compareKeys, bestHigh, upcards, highLabel, highKey } from "./variants";
 
 // Enumerate legal one-card improvements. Unknown cards stay unknown, including
 // the stub, burned cards, folded hole cards and concealed Stud cards.
@@ -20,15 +20,29 @@ export function highDescription(g: GameState, seat: number, zh: boolean) {
   const made = key.length ? key : highKey(hole);
   if (v === "omaha" && !board.length) made[0] = Math.min(1, made[0]);
   const labels = [highLabel(made, zh)];
+  if (v === "holdem" && board.length === 5 && !compareKeys(highKey(board), key))
+    labels.push(zh ? "公牌成牌" : "Board plays");
+  else if (
+    !stud &&
+    made[0] === 1 &&
+    board.filter((c) => c.rank === made[1]).length === 2
+  )
+    labels[0] = zh ? "公牌一對" : "Pair on board";
+  else if (
+    !stud &&
+    made[0] === 1 &&
+    hole.filter((c) => c.rank === made[1]).length === 2
+  )
+    labels[0] = zh ? "手牌一對" : "Pocket pair";
   if (
     g.street === "showdown" ||
     g.players[seat].folded ||
     made[0] >= 5 ||
     (stud
-      ? hole.length < 4 || hole.length >= 7
+      ? hole.length < 4 || hole.length >= 7 || g.street === "seventh"
       : board.length < 3 || board.length >= 5)
   )
-    return labels[0];
+    return labels.join(" · ");
   const exposed = stud ? g.players.flatMap((p) => upcards(p.hole)) : [];
   const known = new Set([...hole, ...board, ...exposed].map(cardId));
   let straight = false,
@@ -49,7 +63,9 @@ export function highDescription(g: GameState, seat: number, zh: boolean) {
 }
 export function units(g: GameState, preference: string) {
   return preference === "bb" && g.variant !== "stud" && !g.casino
-    ? formatBB
+    ? g.rules
+      ? (n: number) => Number((n / g.rules!.blind).toFixed(2)) + " BB"
+      : formatBB
     : formatChips;
 }
 export function commitment(g: GameState, seat: number, a: HeroAction) {

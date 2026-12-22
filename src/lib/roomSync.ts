@@ -6,6 +6,7 @@ import {
   record,
   requestExit,
 } from "./ledger";
+import { scheduleTurn, chargeReserve } from "./practiceRules";
 import { turnId, automaticAction, leavingAction } from "./turn";
 import { archive } from "./archive";
 import { casinoTick, casinoAction } from "./casino";
@@ -55,7 +56,11 @@ export async function sealRoomExtras(
   }
   const shown = state.players.filter((p) => !p.folded && p.hole.length > 0);
   const sealedShowdown: Record<string, SealedBlob> = {};
-  if (state.street === "showdown" && shown.length > 1) {
+  if (
+    state.street === "showdown" &&
+    (shown.length > 1 ||
+      (state.rules && shown.length === 1 && shown[0].id === state.shownSeat))
+  ) {
     const reveal = Object.fromEntries(shown.map((p) => [p.id, p.hole]));
     for (const [id, claim] of Object.entries(seats)) {
       if (claim.publicKey && hands[id]?.length)
@@ -234,7 +239,7 @@ export async function dealerAdvance(
   doc: RoomDoc,
   clientId: string,
   now = Date.now(),
-  hostCommand?: "finish" | "return" | number,
+  hostCommand?: "finish" | "return" | number | { remove: string },
 ): Promise<{ doc: RoomDoc; state: GameState } | null> {
   const dealerId = doc.dealerClientId ?? doc.seats["0"]?.clientId ?? clientId;
   if (dealerId !== clientId) return null;
@@ -254,7 +259,7 @@ export async function dealerAdvance(
   if (seats[dealerSeat].retired) {
     if (hostCommand === "return") {
       delete seats[dealerSeat].retired;
-      state.players[dealerSeat].stack = 5000;
+      state.players[dealerSeat].stack = state.rules?.stack ?? 5000;
     } else occupied.delete(dealerSeat);
   }
   const oldCount = state.ledger?.people.length;
@@ -274,6 +279,17 @@ export async function dealerAdvance(
   if (typeof hostCommand === "number" && [3, 5, 8, 12].includes(hostCommand))
     state.dealSeconds = hostCommand;
   if (hostCommand === "finish") requestExit(state, dealerSeat, true, now);
+  if (
+    typeof hostCommand === "object" &&
+    state.rules &&
+    state.street === "showdown" &&
+    !state.casino
+  ) {
+    const row = state.ledger!.people.find(
+      (r) => r.id === hostCommand.remove && !r.left && r.seat !== dealerSeat,
+    );
+    if (row) requestExit(state, row.seat, false, now);
+  }
   const pending = doc.pending;
   if (
     pending?.kind === "leave" &&
@@ -305,7 +321,7 @@ export async function dealerAdvance(
           receipts[r.id] = await sealJson(ledger, claim.publicKey);
         if (r.seat === dealerSeat) claim.retired = true;
         else delete seats[r.seat];
-        next.players[r.seat].stack = 5000;
+        next.players[r.seat].stack = next.rules?.stack ?? 5000;
         next.players[r.seat].sittingOut = true;
       }
     if (ledger.recent.length > 24) {
@@ -350,27 +366,65 @@ export async function dealerAdvance(
       (i) =>
         i === dealerSeat ||
         doc.seats[i].seen === undefined ||
-        now - doc.seats[i].seen! < 25000,
+        now - doc.seats[i].seen! < (state.rules?.disconnect ?? 25) * 1000,
     ),
   );
 
+  const priorTurn = turnId(state);
+  const expired =
+    state.rules?.turn &&
+    state.toAct !== null &&
+    state.deadline &&
+    now >= state.deadline;
+  const actor = state.toAct,
+    previousDeadline = state.deadline;
+  if (expired && actor !== null) {
+    chargeReserve(state, now);
+    state = applyAction(
+      state,
+      actor,
+      automaticAction(state),
+      Math.random,
+      "timeout",
+    );
+    changed = true;
+  }
   if (doc.pending) {
     if (!occupied.has(doc.pending.seat)) throw new Error("conflict");
     if (doc.pending.kind === "pause" && doc.pending.seat === dealerSeat) {
       state.paused = doc.pending.value;
-      delete state.deadline;
+      if (state.street === "showdown") delete state.deadline;
     } else if (doc.pending.kind === "away") {
       const away = new Set(state.away);
       if (doc.pending.value) away.add(doc.pending.seat);
       else away.delete(doc.pending.seat);
       state.away = [...away];
+    } else if (
+      doc.pending.kind === "show" &&
+      state.rules &&
+      state.street === "showdown" &&
+      doc.pending.turn === turnId(state) &&
+      state.winners.includes(doc.pending.seat) &&
+      state.players.filter((p) => !p.folded && p.hole.length).length === 1
+    ) {
+      state.shownSeat = doc.pending.seat;
     } else if (doc.pending.kind === "buyBack") {
       const previous = state.players[doc.pending.seat].stack;
       state = buyBack(state, doc.pending.seat);
       rebuy(state, doc.pending.seat, previous, now);
     } else if (doc.pending.kind === "action") {
-      if (!doc.pending.turn || doc.pending.turn === turnId(state))
-        state = applyAction(state, doc.pending.seat, doc.pending.action);
+      if (
+        !expired &&
+        (doc.pending.turn === turnId(state) ||
+          (!state.rules && !doc.pending.turn))
+      ) {
+        const next = applyAction(state, doc.pending.seat, doc.pending.action);
+        if (next !== state) {
+          chargeReserve(state, now);
+          next.reserve = state.reserve;
+          state = next;
+        }
+      }
     }
     changed = true;
   } else if (
@@ -428,6 +482,13 @@ export async function dealerAdvance(
   ) {
     changed = true;
   }
+  if (
+    actor !== null &&
+    previousDeadline &&
+    state.rules?.turn &&
+    turnId(state) !== priorTurn
+  )
+    delete state.deadline;
   if (state.street !== "showdown") {
     // Keep skipped seats out of the hand even when their heartbeat resumes.
     for (const p of state.players)
@@ -453,6 +514,14 @@ export async function dealerAdvance(
       state = next;
       changed = true;
     }
+  }
+  if (
+    state.rules?.turn &&
+    state.toAct !== null &&
+    (!state.deadline || turnId(state) !== priorTurn)
+  ) {
+    scheduleTurn(state, now);
+    changed = true;
   }
   if (!changed) return null;
   return publish(state);

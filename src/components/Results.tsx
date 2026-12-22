@@ -1,3 +1,4 @@
+import { DownloadHands, Readout, SeatStats } from "./Insights";
 import { useState } from "react";
 import { gameName, type Words } from "@/lib/i18n";
 import { formatChips as chips } from "@/lib/game";
@@ -48,7 +49,7 @@ function totals(w: Words, r: Entry) {
       <dd>{chips(bought(r))}</dd>
       <dt>{t(w, "Chips taken out", "已取出籌碼")}</dt>
       <dd>{chips(r.out)}</dd>
-      <dt>{t(w, "Hands played", "參與局數")}</dt>
+      <dt>{t(w, "Completed hands / rounds", "已結算局數")}</dt>
       <dd>{r.played}</dd>
     </dl>
   );
@@ -86,12 +87,18 @@ export function Results({
   const l = s.ledger,
     me = mine(s);
   const people = standings(l.people);
+  const samples = new Map(l.recent.map((h) => [h.hand, h]));
+  for (let i = 1; i <= l.last; i += 20)
+    for (const h of pageOf(s.me, i))
+      if (!samples.has(h.hand)) samples.set(h.hand, h);
+  const hands = [...samples.values()];
   function state(r: Entry) {
     if (r.left)
       return l.ended && r.left === l.ended
         ? t(w, "Finished", "已結束")
         : t(w, "Left", "已離桌");
     if (r.leaving) return t(w, "Leaving · Pending", "離桌中 · 待結算");
+    if (!r.stack) return t(w, "Out", "出局");
     if (lost.includes(r.seat)) return w.lost;
     return away.includes(r.seat) ? w.sit : w.playing;
   }
@@ -104,6 +111,9 @@ export function Results({
         {t(w, "Last settled hand", "最近結算局")} {l.last ? "#" + l.last : "—"}{" "}
         · {w.play}
       </p>
+      {game && !game.casino && s.pending && (
+        <Readout w={w} game={game} seat={me.seat} />
+      )}
       {s.pending && (
         <p className="notice">
           {t(
@@ -162,17 +172,48 @@ export function Results({
               <dd>{chips(r.start)}</dd>
               <dt>{t(w, "Rebuys", "再買入")}</dt>
               <dd>{chips(bought(r) - r.start)}</dd>
-              {game && !game.casino && !r.left && s.pending && (
+              {game && !r.left && s.pending && (
                 <>
                   <dt>{t(w, "Chips behind", "手上籌碼")}</dt>
                   <dd>{chips(game.players[r.seat].stack)}</dd>
                   <dt>{t(w, "Committed this hand", "本局已投入")}</dt>
-                  <dd>{chips(game.players[r.seat].committed)}</dd>
+                  <dd>
+                    {chips(
+                      game.casino?.bets.find((b) => b.seat === r.seat)?.spent ??
+                        game.players[r.seat].committed,
+                    )}
+                  </dd>
                 </>
               )}
+              {l.recent
+                .at(-1)
+                ?.rows.filter((x) => x.id === r.id)
+                .map((x) => (
+                  <span key={x.id} style={{ display: "contents" }}>
+                    <dt>{t(w, "Last hand net", "上局淨額")}</dt>
+                    <dd>{signed(w, x.delta)}</dd>
+                    <dt>{t(w, "Gross award", "派彩總額")}</dt>
+                    <dd>{chips(x.payout)}</dd>
+                    <dt>{t(w, "Uncalled return", "未跟注退回")}</dt>
+                    <dd>
+                      {chips(
+                        l.recent
+                          .at(-1)
+                          ?.events?.reduce(
+                            (n, e) =>
+                              e.type === "return" && e.participant === r.id
+                                ? n - e.added
+                                : n,
+                            0,
+                          ) ?? 0,
+                      )}
+                    </dd>
+                  </span>
+                ))}
               <dt>{t(w, "Settled balance", "已結算餘額")}</dt>
               <dd>{chips(r.stack)}</dd>
             </dl>
+            <SeatStats w={w} rows={hands} player={r} me={s.me} />
             {r.rebuys.map((b, i) => (
               <p key={i}>
                 #{b.hand} · {w.buy} +{chips(b.amount)}
@@ -240,6 +281,7 @@ function Breakdown({ s, w }: { s: Snapshot; w: Words }) {
     <>
       <h3>{t(w, "Hand history", "每局紀錄")}</h3>
       <Filters {...{ w, date, setDate, filter, setFilter }} />
+      <DownloadHands rows={selected} me={s.me} w={w} />
       <p>
         {t(w, "Cumulative net · shown hands", "累計盈虧 · 已顯示局數")}{" "}
         {selected.length} · <Delta n={points.at(-1)!} w={w} />

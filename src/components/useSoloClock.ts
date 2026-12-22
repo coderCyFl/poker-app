@@ -7,19 +7,54 @@ import {
 } from "react";
 import type { GameState } from "@/lib/game";
 import { soloStep } from "@/lib/ledger";
-import { soloTask, SoloClock, resolveSolo } from "@/lib/turn";
+import { practiceKey, packPractice, type SavedClock } from "@/lib/practiceSave";
+import { turnId, soloTask, SoloClock, resolveSolo } from "@/lib/turn";
 
 export function useSoloClock(
   g: GameState | null,
   set: Dispatch<SetStateAction<GameState | null>>,
   speed: string,
   blocked: boolean,
+  restored?: SavedClock,
 ) {
   const clock = useRef(new SoloClock());
   const [display, sample] = useState({ key: "", seconds: 0 });
   const task = soloTask(g, speed);
   const key = task?.key,
     ms = task?.ms;
+  useLayoutEffect(() => {
+    if (!g || !g.practice) return;
+    const watch = clock.current;
+    if (key && ms)
+      watch.sync(
+        key,
+        restored?.key === key ? Math.min(ms, restored.left) : ms,
+        true,
+        Date.now(),
+      );
+    function save() {
+      if (!g) return;
+      try {
+        const time = g.casino
+          ? { key: turnId(g), left: Math.max(0, g.deadline! - Date.now()) }
+          : key
+            ? { key, left: watch.left(Date.now()) }
+            : undefined;
+        const data = packPractice(g, time);
+        if (data) sessionStorage.setItem(practiceKey, data);
+        else if (g.ledger?.ended) sessionStorage.removeItem(practiceKey);
+      } catch {
+        window.dispatchEvent(new Event("pk.storage-full"));
+      }
+    }
+    save();
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", save);
+    };
+  }, [g, key, ms, restored]);
   useLayoutEffect(() => {
     if (!g || !key || !ms) return;
     const watch = clock.current;
@@ -64,7 +99,11 @@ export function useSoloClock(
     };
   }, [g, key, ms, blocked, set]);
   const seconds =
-    task?.key === display.key ? display.seconds : Math.ceil((ms ?? 0) / 1000);
+    task?.key === display.key
+      ? display.seconds
+      : Math.ceil(
+          (restored && restored.key === key ? restored.left : (ms ?? 0)) / 1000,
+        );
   return {
     deal: task?.kind === "deal" ? seconds : undefined,
     turn: task?.kind === "turn" ? seconds : undefined,

@@ -71,6 +71,33 @@ async function api(route) {
         await new Promise((r) => setTimeout(r, 100));
       }
     }
+    await go(guest, "?room=ABC234");
+    await guest.locator("dialog .primary").click();
+    await guest.getByText("Room not found. Check the code.").first().waitFor();
+    await guest.keyboard.press("Escape");
+    await guest.locator(".profile").click();
+    await guest.locator('dialog input[maxlength="14"]').fill("Jade");
+    await guest.locator(".avatars button").nth(2).click();
+    await guest.keyboard.press("Escape");
+    await guest
+      .getByRole("button", { name: "Switch to Traditional Chinese" })
+      .click();
+    await guest.getByRole("button", { name: "切換至英文" }).click();
+    await go(guest);
+    await guest.locator(".profile").click();
+    assert.equal(
+      await guest.locator('dialog input[maxlength="14"]').inputValue(),
+      "Jade",
+    );
+    assert.equal(
+      await guest
+        .locator(".avatars button")
+        .nth(2)
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+    await guest.keyboard.press("Escape");
+    console.log("Missing room, saved profile and live language changes passed");
     const doc = () => rooms.get(code + ".json"),
       state = () => doc().public;
     const cards = (p, s) =>
@@ -197,11 +224,11 @@ async function api(route) {
         }
         if (n === 5 || n === 7) {
           await actor.locator(".actions .primary").click();
-          const field = actor.locator("dialog input[type=number]");
+          const field = actor.locator(".sizing input[type=text]");
           await field.focus();
-          await actor.keyboard.press("ArrowUp");
+          await field.fill("250");
           const accessible = await actor
-            .locator("dialog .primary")
+            .locator(".sizing .primary")
             .evaluate((el) => {
               const r = el.getBoundingClientRect();
               return r.bottom <= innerHeight + 1 && r.top >= 0;

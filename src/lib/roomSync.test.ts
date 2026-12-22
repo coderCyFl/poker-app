@@ -282,3 +282,62 @@ test("replaying an accepted action cannot consume another turn and reconnect pre
     );
   assert.equal(repeated.state.ledger!.last, 0);
 });
+
+test("practice host timer rejects late moves, resets for new actors, never removes a live player", async () => {
+  const host = await loadRoomKeyPair();
+  const seats = {
+    0: { clientId: "host", publicKey: host.publicKey },
+    1: { clientId: "guest", publicKey: host.publicKey },
+  };
+  const initial = createTable("holdem", true);
+  initial.rules = {
+    blind: 100,
+    stack: 5000,
+    seats: 2,
+    turn: 15,
+    bank: 10,
+    disconnect: 45,
+    rebuy: true,
+  };
+  const start = wire(await packSealedRoom(initial, seats, 1, "host"));
+  const live = (await dealerAdvance(start, "host", 100))!;
+  assert.equal(live.state.deadline, 25100);
+  const guest = live.state.ledger!.people[1];
+  const still = (await dealerAdvance(wire(live.doc), "host", 200, {
+    remove: guest.id,
+  }))!;
+  assert.equal(still.state.ledger!.people[1].left, undefined);
+  assert.equal(still.state.deadline, 25100);
+  const { turnId } = await import("./turn");
+  const queued = wire(
+    withPending(
+      still.doc,
+      {
+        kind: "action",
+        seat: 0,
+        turn: turnId(still.state),
+        action: { type: "raise", amount: 5000 },
+      },
+      4,
+    ),
+  );
+  const settled = (await dealerAdvance(queued, "host", 25101))!;
+  assert.equal(settled.state.notice?.source, "timeout");
+  assert.equal(settled.state.ledger!.last, 1);
+  assert.ok(!settled.doc.sealedShowdown?.[0]);
+  const show = wire(
+    withPending(
+      settled.doc,
+      { kind: "show", seat: 1, turn: turnId(settled.state) },
+      6,
+    ),
+  );
+  const shown = (await dealerAdvance(show, "host", 25102))!;
+  assert.ok(shown.doc.sealedShowdown?.[0]);
+  assert.equal(shown.state.shownSeat, 1);
+  const removed = (await dealerAdvance(wire(shown.doc), "host", 25103, {
+    remove: guest.id,
+  }))!;
+  assert.equal(removed.state.ledger!.people[1].out, 5050);
+  assert.ok(removed.doc.receipts?.[guest.id]);
+});

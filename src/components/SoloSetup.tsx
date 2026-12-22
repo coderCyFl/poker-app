@@ -64,6 +64,32 @@ export function SoloSetup({ w, mode }: { w: Words; mode: Mode }) {
         </select>
       </label>
       <small>
+        {options.difficulty === "easy"
+          ? t(
+              w,
+              "Easy calls more often and varies its decisions widely.",
+              "簡單較常跟注，決定較多變。",
+            )
+          : options.difficulty === "hard"
+            ? t(
+                w,
+                "Hard attacks late, adapts to observed steals and mixes raises.",
+                "困難善用後位，根據偷盲紀錄調整及混合加注。",
+              )
+            : t(
+                w,
+                "Normal balances position, price and aggression.",
+                "普通按位置及價格平衡攻守。",
+              )}
+      </small>
+      <small>
+        {t(
+          w,
+          "Busted bots sit out. Settings and manual pause stop solo time. Sizing and confirmation use your remaining time.",
+          "電腦出局後停玩。設定和暫停會停止單人計時，調整注碼及確認時繼續計時。",
+        )}
+      </small>
+      <small>
         {mode === "stud" &&
           w.ante + " " + studAnte + " · " + w.bring + " " + studBringIn + " · "}
         {t(

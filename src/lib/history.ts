@@ -25,6 +25,7 @@ export function clearHistory() {
     if (
       k.startsWith("pk.result.") ||
       k.startsWith("pk.own.") ||
+      k.startsWith("pk.note.") ||
       k.startsWith("pk.page.") ||
       k === key
     )

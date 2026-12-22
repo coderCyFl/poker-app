@@ -9,12 +9,14 @@ const paths = {
 export function PlayingCard({
   card,
   selected,
+  disabled,
   winning,
   onClick,
   order = 0,
 }: {
   card: Card;
   selected?: boolean;
+  disabled?: boolean;
   winning?: boolean;
   onClick?: () => void;
   order?: number;
@@ -37,7 +39,12 @@ export function PlayingCard({
     "aria-label": rank + suit,
   };
   return onClick ? (
-    <button {...props} aria-pressed={selected} onClick={onClick}>
+    <button
+      disabled={disabled}
+      {...props}
+      aria-pressed={selected}
+      onClick={onClick}
+    >
       {body}
     </button>
   ) : (

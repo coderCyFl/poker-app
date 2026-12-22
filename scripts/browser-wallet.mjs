@@ -148,12 +148,12 @@ try {
   await see(b, "7,000");
   await click(b, "Confirm buy-in");
   await click(a, "Raise");
-  await a.locator("input[type=number]").fill("2500");
+  await a.locator(".sizing input[type=text]").fill("2500");
   await click(a, "Raise 2,500");
   await click(b, /^Call /);
   await click(b, "Check");
   await click(a, "Bet");
-  await a.locator("input[type=number]").fill("100");
+  await a.locator(".sizing input[type=text]").fill("100");
   await click(a, "Bet 100");
   await click(b, "Fold");
   await a.locator(".pot.paid").waitFor();

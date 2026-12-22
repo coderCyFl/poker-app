@@ -1,4 +1,4 @@
-import { freshDeck, shuffle, type Card } from "./cards";
+import { mulberry32, freshDeck, shuffle, type Card } from "./cards";
 import {
   activeTicket,
   choices,
@@ -21,6 +21,7 @@ export type Ticket = {
   returned: number;
 };
 export type Casino = {
+  surrender?: boolean;
   kind: "blackjack" | "baccarat";
   phase: "betting" | "insurance" | "playing" | "settled";
   bets: Ticket[];
@@ -56,6 +57,10 @@ function newRound(s: GameState, now: number, rng: () => number) {
   const c = s.casino!,
     bj = c.kind === "blackjack";
   if (s.deck.length < (bj ? 156 : 14)) {
+    if (s.practice && !s.ledger?.online) {
+      s.practice.seed = crypto.getRandomValues(new Uint32Array(1))[0];
+      rng = mulberry32(s.practice.seed);
+    }
     s.deck = shuffle(
       Array.from({ length: bj ? 6 : 8 }, () => freshDeck()).flat(),
       rng,
@@ -94,7 +99,7 @@ function advanceTurn(s: GameState, now: number) {
   for (const t of c.bets) s.players[t.seat].stack += t.returned;
   c.phase = "settled";
   s.toAct = null;
-  s.deadline = now + (s.dealSeconds??5)*1000;
+  s.deadline = now + (s.dealSeconds ?? 5) * 1000;
 }
 export function casinoTick(prev: GameState, now: number, rng = Math.random) {
   if (!prev.casino || !prev.deadline || now < prev.deadline) return prev;

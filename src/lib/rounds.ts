@@ -58,6 +58,8 @@ export function createTable(
   const state = createInitialState(variant, false, options);
   if (online || mode === "blackjack" || mode === "baccarat") delete state.solo;
   state.startedAt = now;
+  // Only a locally generated practice deal can be resumed in this tab.
+  if (!online && rng === Math.random) state.practice = { seed: 0, draws: [] };
   if (online) {
     for (const p of state.players) {
       p.stack = STARTING_STACK;

@@ -6,10 +6,10 @@ export type Hand = {
   bet: number;
   done: boolean;
   split?: boolean;
-  result?: "push" | "win" | "lose" | "natural" | "bust";
+  result?: "surrender" | "push" | "win" | "lose" | "natural" | "bust";
 };
 export type Decision =
-  "stand" | "hit" | "double" | "split" | "insurance" | "decline";
+  "surrender" | "stand" | "hit" | "double" | "split" | "insurance" | "decline";
 const value = (c: Card) => (c.rank === 14 ? 11 : Math.min(10, c.rank));
 export function total(cards: Card[]) {
   let sum = cards.reduce((n, c) => n + value(c), 0);
@@ -25,6 +25,8 @@ export function choices(c: Casino, t: Ticket, stack: number): Decision[] {
   const h = t.hands.find((x) => !x.done);
   if (c.phase !== "playing" || !h) return [];
   const options: Decision[] = ["hit", "stand"];
+  if (c.surrender && h.cards.length === 2 && !h.split && t.hands.length === 1)
+    options.push("surrender");
   if (h.cards.length === 2 && stack >= h.bet) {
     options.push("double");
     if (t.hands.length < 4 && value(h.cards[0]) === value(h.cards[1]))
@@ -66,6 +68,11 @@ export function decide(t: Ticket, move: Decision, shoe: Card[]) {
   }
   const h = t.hands.find((x) => !x.done)!;
   const extra = move === "split" || move === "double" ? h.bet : 0;
+  if (move === "surrender") {
+    h.done = true;
+    h.result = "surrender";
+    return 0;
+  }
   if (move === "split") {
     const pair = h.cards.map((card) => hand([card, shoe.pop()!], h.bet, true));
     t.hands.splice(t.hands.indexOf(h), 1, ...pair);
@@ -80,7 +87,11 @@ export function settleBlackjack(c: Casino, shoe: Card[]) {
   c.dealer.push(shoe.shift()!);
   const bj = total(c.dealer) === 21;
   if (
-    c.bets.some((t) => t.hands.some((h) => !natural(h) && total(h.cards) <= 21))
+    c.bets.some((t) =>
+      t.hands.some(
+        (h) => h.result !== "surrender" && !natural(h) && total(h.cards) <= 21,
+      ),
+    )
   ) {
     while (total(c.dealer) < 17) c.dealer.push(shoe.pop()!);
   }
@@ -88,6 +99,10 @@ export function settleBlackjack(c: Casino, shoe: Card[]) {
   for (const t of c.bets) {
     t.returned = bj ? (t.insured ?? 0) * 3 : 0;
     for (const h of t.hands) {
+      if (h.result === "surrender" && !bj) {
+        t.returned += h.bet / 2;
+        continue;
+      }
       const points = total(h.cards);
       h.done = true;
       h.result =

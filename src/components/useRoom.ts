@@ -1,3 +1,4 @@
+import { configureRoom, type PracticeRules } from "@/lib/practiceRules";
 import { usePrefs } from "./ThemeProvider";
 import { enroll, current as member, type Ledger } from "@/lib/ledger";
 import { openJson } from "@/lib/roomSeal";
@@ -77,7 +78,12 @@ export function useRoom() {
     id = session?.id,
     seat = session?.seat;
 
-  async function enter(requested?: string, variant: Mode = "draw", mix?: Mix) {
+  async function enter(
+    requested?: string,
+    variant: Mode = "draw",
+    mix?: Mix,
+    options?: PracticeRules,
+  ) {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
@@ -90,6 +96,7 @@ export function useRoom() {
       let seat = 0;
       if (!requested) {
         const initial = createTable(variant, true, mix);
+        if (options) configureRoom(initial, options);
         initial.dealSeconds = p.delay;
         const claims = { 0: { clientId: id, publicKey, ...profile } };
         enroll(initial, initial.startedAt, claims);
@@ -128,7 +135,12 @@ export function useRoom() {
             !Object.values(doc.seats).some((c) => c.clientId === id)
           )
             throw Error("missing");
-          const claimed = claimSeat(doc.seats, id, publicKey);
+          const claimed = claimSeat(
+            doc.seats,
+            id,
+            publicKey,
+            doc.public.rules?.seats ?? 6,
+          );
           seat = claimed.seat;
           if (seat < 0) throw new Error("full");
           if (doc.seats[seat]?.publicKey) {
@@ -277,7 +289,9 @@ export function useRoom() {
         const expired = doc.public.deadline && now >= doc.public.deadline;
         const actor = doc.public.toAct;
         const stale =
-          actor !== null && now - (doc.seats[actor]?.seen ?? now) > 25000;
+          actor !== null &&
+          now - (doc.seats[actor]?.seen ?? now) >
+            (doc.public.rules?.disconnect ?? 25) * 1000;
         if ((checked !== etag || expired || stale) && host) {
           const advanced = await dealerAdvance(doc, client, now);
           if (!advanced) checked = etag;
@@ -380,7 +394,9 @@ export function useRoom() {
       wake.current();
     }
   }
-  async function hostCommand(command: "finish" | "return" | number) {
+  async function hostCommand(
+    command: "finish" | "return" | number | { remove: string },
+  ) {
     const base = snapshot.current;
     if (
       !base ||
